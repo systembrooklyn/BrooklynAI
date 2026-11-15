@@ -294,4 +294,46 @@ class GoogleDriveClient
                 . '(' . $mimeType . ') is not a valid export format for it.'
         );
     }
+
+    private function translate(GoogleServiceException $e): \App\Modules\Integrations\Core\Exceptions\DriveProviderException
+    {
+        $code = (int) $e->getCode();
+
+        if ($code === 429 || $code >= 500) {
+            return \App\Modules\Integrations\Core\Exceptions\DriveProviderException::transient($code, $e->getMessage());
+        }
+
+        if ($code === 403 && $this->isTransientGoogle403Reason($e)) {
+            return \App\Modules\Integrations\Core\Exceptions\DriveProviderException::transient($code, $e->getMessage());
+        }
+
+        return \App\Modules\Integrations\Core\Exceptions\DriveProviderException::permanent($code, $e->getMessage());
+    }
+
+    /**
+     * HTTP 403 from Google Drive can mean either a permission problem (permanent)
+     * or a rate limit (transient). Inspect the structured error reasons from the
+     * Google SDK rather than the message string. Fail closed (permanent) when the
+     * reason list is empty or contains no recognised rate-limit reason.
+     */
+    private function isTransientGoogle403Reason(GoogleServiceException $e): bool
+    {
+        $transientReasons = ['rateLimitExceeded', 'userRateLimitExceeded'];
+
+        $errors = $e->getErrors();
+
+        if (! is_array($errors) || $errors === []) {
+            return false;
+        }
+
+        foreach ($errors as $error) {
+            $reason = is_array($error) ? ($error['reason'] ?? null) : null;
+
+            if (is_string($reason) && in_array($reason, $transientReasons, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }
