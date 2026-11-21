@@ -29,10 +29,29 @@ class IntegrationsServiceProvider extends ServiceProvider
         });
 
         $this->app->singleton(CapabilityScopeMap::class);
+
+        // Hosted Picker — Task 2.
+        // Repository bindings.
+        $this->app->bind(
+            \App\Modules\Integrations\Core\Repositories\PickerSessionRepository::class,
+            \App\Modules\Integrations\Infrastructure\Repositories\EloquentPickerSessionRepository::class,
+        );
+        $this->app->bind(
+            \App\Modules\Integrations\Core\Repositories\PickerTicketRepository::class,
+            \App\Modules\Integrations\Infrastructure\Repositories\EloquentPickerTicketRepository::class,
+        );
+        $this->app->bind(
+            \App\Modules\Integrations\Core\Repositories\PickerMobileReturnRepository::class,
+            \App\Modules\Integrations\Infrastructure\Repositories\EloquentPickerMobileReturnRepository::class,
+        );
     }
 
     public function boot(): void
     {
+        // Required for RefreshDatabase to find the Picker tables
+        $this->loadMigrationsFrom(__DIR__ . '/../Database/Migrations');
+
+        $this->loadViewsFrom(__DIR__.'/../../Views', 'integrations');
         $this->loadTranslationsFrom(__DIR__.'/../../Lang', 'integrations');
 
         Route::middleware('api')

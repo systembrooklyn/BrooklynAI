@@ -1,0 +1,141 @@
+<?php
+
+namespace App\Modules\Integrations\Http\Controllers;
+
+use App\Http\Controllers\Controller;
+use App\Modules\Connections\Core\Contracts\GoogleCredentialsResolver;
+use App\Modules\Integrations\Application\Actions\ConsumePickerSessionAction;
+use App\Modules\Integrations\Application\Actions\CreateMobileReturnAction;
+use App\Modules\Integrations\Application\Actions\CreatePickerTicketAction;
+use App\Modules\Integrations\Application\DTOs\CreateMobileReturnResult;
+use App\Modules\Integrations\Core\Exceptions\PickerException;
+use App\Modules\Integrations\Infrastructure\Google\Drive\GoogleDriveClient;
+use DateTimeImmutable;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Symfony\Component\HttpFoundation\Response;
+use Throwable;
+
+final class PickerMobileCallbackController extends Controller
+{
+    public function __invoke(
+        Request $request,
+        ConsumePickerSessionAction $consumeSession,
+        CreateMobileReturnAction $createReturn,
+        CreatePickerTicketAction $createTicket,
+        GoogleCredentialsResolver $credentials,
+        GoogleDriveClient $drive,
+    ): RedirectResponse|Response {
+        $now = new DateTimeImmutable;
+        $state = (string) $request->query('state', '');
+        $code = (string) $request->query('code', '');
+        $pickedRaw = (string) $request->query('picked_file_ids', '');
+
+        // 1. Consume state
+        try {
+            if ($state === '') {
+                throw PickerException::sessionNotFound();
+            }
+            $session = $consumeSession->execute($state, $now);
+        } catch (PickerException) {
+            return response()->view('integrations::picker.error', [], 410)
+                ->header('Cache-Control', 'no-store')
+                ->header('Referrer-Policy', 'no-referrer');
+        }
+
+        // 2. Exchange OAuth code (Transient)
+        if ($code === '') {
+            return $this->redirectToReturn(
+                $this->failureReturn($session->userId, 'picker_cancelled', $now, $createReturn),
+            );
+        }
+
+        try {
+            $tokenResponse = Http::timeout(5)->connectTimeout(3)->asForm()->post('https://oauth2.googleapis.com/token', [
+                'client_id' => (string) config('services.google.picker_mobile_client_id'),
+                'client_secret' => (string) config('services.google.picker_mobile_client_secret'),
+                'code' => $code,
+                'grant_type' => 'authorization_code',
+                'redirect_uri' => url('/api/picker/mobile/callback'),
+            ]);
+
+            if (! $tokenResponse->successful() || empty($tokenResponse->json('access_token'))) {
+                throw new \RuntimeException('OAuth token exchange rejected by Google or missing access_token.');
+            }
+        } catch (Throwable) {
+            // Token is discarded immediately. Never persisted or exposed.
+            return $this->redirectToReturn(
+                $this->failureReturn($session->userId, 'oauth_exchange_failed', $now, $createReturn),
+            );
+        }
+
+        // 3. Verify picked file
+        $picked = array_values(array_filter(array_map('trim', explode(',', $pickedRaw))));
+        if ($picked === []) {
+            return $this->redirectToReturn(
+                $this->failureReturn($session->userId, 'picker_cancelled', $now, $createReturn),
+            );
+        }
+
+        $fileId = $picked[0];
+
+        try {
+            $creds = $credentials->resolve($session->userId, null);
+            $file = $drive->getFile($creds, $fileId, ['id', 'name', 'mimeType', 'webViewLink']);
+
+            if (empty($file['id'])) {
+                throw new \RuntimeException('Malformed Drive response: missing id.');
+            }
+        } catch (Throwable) {
+            return $this->redirectToReturn(
+                $this->failureReturn($session->userId, 'file_not_accessible', $now, $createReturn),
+            );
+        }
+
+        // 4. Atomic creation of ticket + return record
+        try {
+            $result = DB::transaction(function () use ($session, $file, $now, $createTicket, $createReturn) {
+                $ticket = $createTicket->execute(
+                    userId: $session->userId,
+                    fileId: (string) $file['id'],
+                    name: isset($file['name']) ? (string) $file['name'] : null,
+                    mimeType: isset($file['mime_type']) ? (string) $file['mime_type'] : null,
+                    webViewLink: isset($file['web_view_link']) ? (string) $file['web_view_link'] : null,
+                    now: $now,
+                );
+
+                return $createReturn->forSuccess(
+                    userId: $session->userId,
+                    pickerTicketId: (int) $ticket->ticket->id,
+                    rawTicket: $ticket->rawTicket,
+                    now: $now,
+                );
+            });
+        } catch (Throwable) {
+            return $this->redirectToReturn(
+                $this->failureReturn($session->userId, 'internal_error', $now, $createReturn),
+            );
+        }
+
+        return $this->redirectToReturn($result);
+    }
+
+    private function failureReturn(
+        int $userId,
+        string $errorCode,
+        DateTimeImmutable $now,
+        CreateMobileReturnAction $createReturn,
+    ): CreateMobileReturnResult {
+        return $createReturn->forFailure($userId, $errorCode, $now);
+    }
+
+    private function redirectToReturn(CreateMobileReturnResult $result): RedirectResponse
+    {
+        return redirect()->away(
+            url('/picker/mobile/return?rt=' . rawurlencode($result->rawReturnToken)),
+            302,
+        );
+    }
+}

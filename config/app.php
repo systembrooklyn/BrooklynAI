@@ -124,4 +124,16 @@ return [
         'store' => env('APP_MAINTENANCE_STORE', 'database'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Frontend URL
+    |--------------------------------------------------------------------------
+    |
+    | The trusted origin of the frontend application. This is used
+    | for cross-origin postMessage communication.
+    |
+    */
+    'frontend_url' => env('FRONTEND_URL'),
+
+
 ];
