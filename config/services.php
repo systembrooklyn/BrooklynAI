@@ -39,6 +39,17 @@ return [
         'client_secret' => env('GOOGLE_CLIENT_SECRET'),
         'redirect' => env('GOOGLE_REDIRECT_URI'),
         'connections_redirect' => env('GOOGLE_CONNECTIONS_REDIRECT_URI'),
+        // Hosted Picker —
+        // picker_api_key + picker_project_number are consumed by the Web
+        //   Blade page (GIS + JavaScript Picker).
+        // picker_mobile_client_id + picker_mobile_client_secret are consumed
+        //   by CreatePickerSessionAction and the mobile OAuth callback.
+        // The mobile client is a separate Web-application OAuth client,
+        //   distinct from the standard connection client above.
+        'picker_api_key' => env('GOOGLE_PICKER_API_KEY'),
+        'picker_project_number' => env('GOOGLE_PICKER_PROJECT_NUMBER'),
+        'picker_mobile_client_id' => env('GOOGLE_PICKER_MOBILE_CLIENT_ID'),
+        'picker_mobile_client_secret' => env('GOOGLE_PICKER_MOBILE_CLIENT_SECRET'),
     ],
 
     // config/services.php

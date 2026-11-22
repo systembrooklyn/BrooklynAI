@@ -150,4 +150,95 @@ final class PasswordResetTest extends TestCase
             'password' => 'new-password',
         ])->assertStatus(422);
     }
+
+    public function test_wrong_code_increments_attempts_counter(): void
+    {
+        Notification::fake();
+
+        User::factory()->create(['email' => 'user@example.com']);
+
+        $this->postJson('/api/password/forgot', ['email' => 'user@example.com'])
+            ->assertOk();
+
+        $this->postJson('/api/password/reset', [
+            'email' => 'user@example.com',
+            'code' => '000000',
+            'password' => 'new-password',
+        ])->assertStatus(422);
+
+        $attempts = \App\Modules\Identity\Infrastructure\Eloquent\PasswordResetOtpModel::query()
+            ->where('email', 'user@example.com')
+            ->value('attempts');
+
+        $this->assertSame(1, $attempts);
+    }
+
+    public function test_attempts_counter_persists_across_separate_requests(): void
+    {
+        Notification::fake();
+
+        User::factory()->create(['email' => 'user@example.com']);
+
+        $this->postJson('/api/password/forgot', ['email' => 'user@example.com'])
+            ->assertOk();
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->postJson('/api/password/reset', [
+                'email' => 'user@example.com',
+                'code' => '000000',
+                'password' => 'new-password',
+            ])->assertStatus(422);
+
+            $expected = $i + 1;
+            $actual = \App\Modules\Identity\Infrastructure\Eloquent\PasswordResetOtpModel::query()
+                ->where('email', 'user@example.com')
+                ->value('attempts');
+
+            $this->assertSame(
+                $expected,
+                $actual,
+                "Wrong-code attempt #{$expected} was not persisted (counter = {$actual}).",
+            );
+        }
+    }
+
+    public function test_correct_code_succeeds_before_max_attempts(): void
+    {
+        Notification::fake();
+
+        $user = User::factory()->create(['email' => 'user@example.com']);
+
+        $this->postJson('/api/password/forgot', ['email' => 'user@example.com'])
+            ->assertOk();
+
+        $code = null;
+        Notification::assertSentTo(
+            $user,
+            PasswordResetOtpNotification::class,
+            function ($notification) use (&$code) {
+                $code = $notification->code;
+
+                return true;
+            },
+        );
+
+        $this->assertNotNull($code);
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->postJson('/api/password/reset', [
+                'email' => 'user@example.com',
+                'code' => '000000',
+                'password' => 'new-password',
+            ])->assertStatus(422);
+        }
+
+        $this->postJson('/api/password/reset', [
+            'email' => 'user@example.com',
+            'code' => $code,
+            'password' => 'new-password',
+        ])->assertOk();
+
+        $user->refresh();
+        $this->assertTrue(Hash::check('new-password', $user->password));
+    }
 }

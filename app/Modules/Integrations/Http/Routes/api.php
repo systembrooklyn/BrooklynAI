@@ -27,10 +27,15 @@ use App\Modules\Integrations\Http\Controllers\ListDocumentsController;
 use App\Modules\Integrations\Http\Controllers\ListGmailLabelsController;
 use App\Modules\Integrations\Http\Controllers\ListPropertiesController;
 use App\Modules\Integrations\Http\Controllers\ListSpreadsheetsController;
+use App\Modules\Integrations\Http\Controllers\PickerApiController;
+use App\Modules\Integrations\Http\Controllers\PickerHostedController;
+use App\Modules\Integrations\Http\Controllers\PickerMobileCallbackController;
+use App\Modules\Integrations\Http\Controllers\PickerMobileReturnController;
 use App\Modules\Integrations\Http\Controllers\SendGmailEmailController;
 use App\Modules\Integrations\Http\Controllers\UpdateCalendarEventController;
 use App\Modules\Integrations\Http\Controllers\UpdateDocumentController;
 use App\Modules\Integrations\Http\Controllers\UpdateSheetDataController;
+use App\Modules\Integrations\Http\Middleware\VerifyPickerCompleteOrigin;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('auth:sanctum')->prefix('api')->group(function () {
@@ -84,4 +89,26 @@ Route::middleware('auth:sanctum')->prefix('api')->group(function () {
     Route::get('/google/analytics/properties/{propertyId}/realtime', GetRealtimeOverviewController::class);
     Route::post('/google/analytics/home-metrics/{propertyId}', GetHomeScreenMetricsController::class);
     Route::get('/google/analytics/viewsbypage/{propertyId}', GetTopPagesByViewsController::class);
+
+    // Hosted Picker (Task 2) — Sanctum-protected endpoints.
+    Route::post('/picker/start', [PickerApiController::class, 'start']);
+    Route::post('/picker/redeem', [PickerApiController::class, 'redeem']);
+});
+
+
+// Hosted Picker (Task 2) — non-Sanctum endpoints.
+Route::middleware('api')->group(function () {
+    // Web Blade page: state nonce in query string.
+    Route::get('/picker/hosted', [PickerHostedController::class, 'show']);
+
+    // Web Picker JS POST: state nonce in body; Origin enforced.
+    // Using FQCN here forces PhpStorm to resolve the middleware class immediately.
+    Route::middleware(\App\Modules\Integrations\Http\Middleware\VerifyPickerCompleteOrigin::class)
+        ->post('/api/picker/complete', [PickerApiController::class, 'complete']);
+
+    // Mobile OAuth callback: state nonce in query; issues 302 to return page.
+    Route::get('/api/picker/mobile/callback', PickerMobileCallbackController::class);
+
+    // Mobile return page: return token in query; renders deep-link redirect.
+    Route::get('/picker/mobile/return', [PickerMobileReturnController::class, 'show']);
 });

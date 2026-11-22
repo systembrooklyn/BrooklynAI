@@ -49,8 +49,9 @@ final class PasswordResetService
     public function resetPassword(string $email, string $code, string $newPassword): void
     {
         $maxAttempts = max(1, (int) config('identity.password_reset.max_attempts', 5));
+        $wrongCode = false;
 
-        DB::transaction(function () use ($email, $code, $newPassword, $maxAttempts) {
+        DB::transaction(function () use ($email, $code, $newPassword, $maxAttempts, &$wrongCode) {
             $otp = $this->otps->lockByEmail($email);
 
             if ($otp === null) {
@@ -72,8 +73,16 @@ final class PasswordResetService
             }
 
             if (! Hash::check($code, $otp->codeHash)) {
+                // Increment inside the transaction so the row lock acquired
+                // by lockByEmail() is held until the counter update is
+                // committed. Returning normally (instead of throwing) lets
+                // the transaction commit, which publishes the increment
+                // atomically with the lock release. The rejection exception
+                // is thrown after commit, from the caller.
                 $this->otps->incrementAttempts($otp->id);
-                throw InvalidPasswordResetCodeException::make();
+                $wrongCode = true;
+
+                return;
             }
 
             // At this point the code is valid. Look up the user again in case
@@ -94,6 +103,13 @@ final class PasswordResetService
             // existing sessions, including any that may be compromised.
             $user->tokens()->delete();
         });
+
+        if ($wrongCode) {
+            // The increment is already committed. Reject the request now,
+            // outside the transaction, so the commit is not undone by the
+            // exception (which would be the case if we threw inside).
+            throw InvalidPasswordResetCodeException::make();
+        }
     }
 
     private function generateCode(): string

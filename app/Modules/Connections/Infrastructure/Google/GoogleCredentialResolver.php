@@ -162,6 +162,34 @@ class GoogleCredentialResolver implements GoogleCredentialsResolver
             throw GoogleCredentialsUnavailableException::refreshFailed($userId, $connectionId, $e);
         }
 
+        // Structured OAuth error classification.
+        // Google's token endpoint returns ['error' => '...', 'error_description' => '...']
+        // on refresh failures, NOT an exception. Do not classify by message string.
+        $oauthError = is_array($response) && is_string($response['error'] ?? null)
+            ? $response['error']
+            : null;
+
+        if ($oauthError === 'invalid_grant') {
+            // Refresh token revoked, expired, or issued to a different client.
+            // Terminal for the user; requires reauthorization.
+            Log::warning('Google token refresh requires reauthorization', [
+                'user_id' => $userId,
+                'connection_id' => $connectionId,
+            ]);
+
+            throw GoogleCredentialsUnavailableException::reauthRequired($userId, $connectionId);
+        }
+
+        if ($oauthError === 'invalid_client') {
+            // Client ID / secret mismatch. Server configuration issue, not a user issue.
+            Log::error('Google OAuth client configuration is invalid', [
+                'user_id' => $userId,
+                'connection_id' => $connectionId,
+            ]);
+
+            throw GoogleCredentialsUnavailableException::configurationError($userId, $connectionId);
+        }
+
         if (! isset($response['access_token']) || ! is_string($response['access_token']) || $response['access_token'] === '') {
             Log::error('Google token refresh returned no access_token', [
                 'user_id' => $userId,
@@ -173,21 +201,6 @@ class GoogleCredentialResolver implements GoogleCredentialsResolver
 
         return $response;
     }
-
-    // /**
-    //  * @return array{access_token: string, expires_in?: int, refresh_token?: string}
-    //  */
-    // protected function refreshWithGoogle(string $refreshToken): array
-    // {
-    //     $client = new GoogleClient;
-    //     $client->setClientId((string) env('GOOGLE_CLIENT_ID'));
-    //     $client->setClientSecret((string) env('GOOGLE_CLIENT_SECRET'));
-    //     $client->setAccessType('offline');
-
-    //     $response = $client->fetchAccessTokenWithRefreshToken($refreshToken);
-
-    //     return is_array($response) ? $response : [];
-    // }
 
     protected function refreshWithGoogle(string $refreshToken): array
     {
