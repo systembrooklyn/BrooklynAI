@@ -2539,3 +2539,104 @@ A: Yes. The server declares a `allowedTriggerKeys` list on some actions. When a 
 **Q: Can the Mobile Developer start integrating tomorrow?**
 
 A: Yes. Use `/api/login` for users who have email/password credentials, or the Google OAuth flow for users who sign in with Google. Every endpoint needed to build the automation UI is present, authenticated, and owner-scoped. The Catalog uses the same canonical identifiers as the Workflow API, so no client-side mapping layer is required. See ┬º5.7 for the one config-handling pitfall (`label_id`) that must be handled correctly on the mobile side. See ┬º3.5 for the Gmail/Drive reconnect requirement. See ┬º4.7 for the trigger–action compatibility rule. See ┬º5.9 for the verified output keys per Gmail action, ┬º5.17 and ┬º5.18 for how to build multi-step workflows with `{{ steps.N.output.* }}` references, ┬º5.20 for the attachment trigger, ┬º5.21 for the attachment links email action, ┬º12 for localization, and ┬º13 for the password reset contract.
+
+
+# 15. Hosted Google Drive Picker
+
+## 15.1 Overview
+The Hosted Google Drive Picker allows authenticated BrooklynAI users to select a Google Drive file and return a short-lived, single-use ticket to the mobile application.
+
+The hosted web page is used for web clients. Mobile clients receive a Google OAuth authorization URL through `picker_url`.
+
+## 15.2 Start Picker
+`POST /api/picker/start`
+
+Authentication: Sanctum.
+
+Mobile clients identify themselves using:
+`X-Client-Platform: mobile`
+
+Successful response includes:
+- `picker_url`
+- `expires_at`
+
+If a persistent Google Drive connection with `drive.file` capability is required but unavailable, the endpoint returns HTTP 409:
+- `error: drive_connection_required`
+- `start_url: /api/connections/google/start?capability=drive`
+
+## 15.3 Complete Picker
+`POST /api/picker/complete`
+
+This endpoint uses `VerifyPickerCompleteOrigin` middleware and does not require Sanctum authentication.
+
+Request fields:
+- `state`
+- `file_id` or `error`
+
+A successful completion returns HTTP 200 with:
+- `status: ok`
+- `ticket`
+- `file`: `file_id`, `name`, `mime_type`, `web_view_link`, `expires_at`
+
+Invalid or expired sessions return HTTP 410. Provider cancellation and inaccessible files return a failed result. Ticket creation failures return HTTP 422.
+
+## 15.4 Redeem Ticket
+`POST /api/picker/redeem`
+
+Authentication: Sanctum.
+
+Request:
+- `ticket`
+
+Successful response includes:
+- `status: ok`
+- `file`: `file_id`, `name`, `mime_type`, `web_view_link`
+
+Possible errors:
+- `picker_ticket_not_found` — HTTP 404
+- `picker_ticket_not_owned` — HTTP 404
+- `picker_ticket_consumed` — HTTP 410
+- `picker_ticket_expired` — HTTP 410
+
+Other Picker errors return HTTP 422.
+
+## 15.5 Mobile OAuth Callback
+`GET /api/picker/mobile/callback`
+
+This endpoint does not use Sanctum. It validates and consumes the Picker session state, exchanges the OAuth authorization code transiently, and verifies the selected file through the user's persistent Google Drive connection.
+
+The callback accepts `state`, `code`, and `picked_file_ids`. When multiple file IDs are supplied, the first selected ID is used.
+
+On success, the backend creates the Picker ticket and mobile return record in a database transaction, then redirects to:
+`/picker/mobile/return?rt=<rawReturnToken>`
+
+## 15.6 Mobile Return
+`GET /picker/mobile/return`
+
+The endpoint consumes the short-lived, single-use return token and redirects to the mobile deep link.
+
+Success:
+`brooklynai://picker/result?status=success&ticket=<rawTicket>`
+
+Failure:
+`brooklynai://picker/result?status=failed&error=<errorCode>`
+
+The `rt` token is sent only to the backend return endpoint and is not included in the mobile deep link.
+
+## 15.7 Hosted Picker
+`GET /picker/hosted`
+
+This is the web-hosted Picker page. Mobile clients use the Google OAuth authorization URL returned in `picker_url` instead.
+
+## 15.8 Token Lifetimes
+- Picker session: 300 seconds
+- Picker ticket: 300 seconds
+- Mobile return token: 60 seconds
+
+The database stores SHA-256 hashes of session nonces, tickets, and return tokens. The raw ticket stored in the mobile return record is encrypted and hidden from normal model serialization.
+
+## 15.9 Security Guarantees
+- Selected files are verified server-side using the user's persistent Google Drive connection before issuing a ticket.
+- Tickets are bound to their owner.
+- Ticket redemption is single-use and performed atomically.
+- OAuth tokens used during the mobile callback are transient and are not persisted.
