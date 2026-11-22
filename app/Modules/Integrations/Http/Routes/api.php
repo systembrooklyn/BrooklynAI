@@ -35,7 +35,6 @@ use App\Modules\Integrations\Http\Controllers\SendGmailEmailController;
 use App\Modules\Integrations\Http\Controllers\UpdateCalendarEventController;
 use App\Modules\Integrations\Http\Controllers\UpdateDocumentController;
 use App\Modules\Integrations\Http\Controllers\UpdateSheetDataController;
-use App\Modules\Integrations\Http\Middleware\VerifyPickerCompleteOrigin;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('auth:sanctum')->prefix('api')->group(function () {
@@ -91,24 +90,32 @@ Route::middleware('auth:sanctum')->prefix('api')->group(function () {
     Route::get('/google/analytics/viewsbypage/{propertyId}', GetTopPagesByViewsController::class);
 
     // Hosted Picker (Task 2) — Sanctum-protected endpoints.
-    Route::post('/picker/start', [PickerApiController::class, 'start']);
-    Route::post('/picker/redeem', [PickerApiController::class, 'redeem']);
+    Route::post('/picker/start', [PickerApiController::class, 'start'])
+        ->middleware('throttle:picker-start');
+    Route::post('/picker/redeem', [PickerApiController::class, 'redeem'])
+        ->middleware('throttle:picker-redeem');
 });
 
 
 // Hosted Picker (Task 2) — non-Sanctum endpoints.
 Route::middleware('api')->group(function () {
     // Web Blade page: state nonce in query string.
-    Route::get('/picker/hosted', [PickerHostedController::class, 'show']);
+    Route::get('/picker/hosted', [PickerHostedController::class, 'show'])
+        ->middleware('throttle:picker-hosted');
 
-    // Web Picker JS POST: state nonce in body; Origin enforced.
-    // Using FQCN here forces PhpStorm to resolve the middleware class immediately.
-    Route::middleware(\App\Modules\Integrations\Http\Middleware\VerifyPickerCompleteOrigin::class)
+    // Web Picker JS POST: state nonce in body.
+    // Origin is validated BEFORE the `picker-complete` throttle so that an
+    // invalid-Origin request from a shared IP cannot consume that IP's
+    // legitimate quota. See VerifyPickerCompleteOriginAndThrottle for why
+    // the two are composed into one middleware.
+    Route::middleware(\App\Modules\Integrations\Http\Middleware\VerifyPickerCompleteOriginAndThrottle::class)
         ->post('/api/picker/complete', [PickerApiController::class, 'complete']);
 
     // Mobile OAuth callback: state nonce in query; issues 302 to return page.
-    Route::get('/api/picker/mobile/callback', PickerMobileCallbackController::class);
+    Route::get('/api/picker/mobile/callback', PickerMobileCallbackController::class)
+        ->middleware('throttle:picker-mobile-callback');
 
     // Mobile return page: return token in query; renders deep-link redirect.
-    Route::get('/picker/mobile/return', [PickerMobileReturnController::class, 'show']);
+    Route::get('/picker/mobile/return', [PickerMobileReturnController::class, 'show'])
+        ->middleware('throttle:picker-mobile-return');
 });

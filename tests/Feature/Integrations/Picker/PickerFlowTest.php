@@ -21,13 +21,14 @@ class PickerFlowTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function createValidSession(User $user): string
+    private function createValidSession(User $user, string $platform = 'mobile'): string
     {
         $rawState = 'raw_state_123_45678901234567890123'; // > 32 chars
+
         PickerSessionModel::create([
             'user_id' => $user->id,
             'nonce_hash' => hash('sha256', $rawState),
-            'platform' => 'mobile',
+            'platform' => $platform,
             'expires_at' => now()->addMinutes(5),
         ]);
 
@@ -65,11 +66,13 @@ class PickerFlowTest extends TestCase
         $response = $this->get("/api/picker/mobile/callback?state={$state}&code=123&picked_file_ids=file_123");
 
         $response->assertRedirect();
+
         $this->assertDatabaseHas('picker_mobile_returns', [
             'user_id' => $user->id,
             'status' => 'failed',
             'error_code' => 'oauth_exchange_failed',
         ]);
+
         $this->assertDatabaseCount('picker_tickets', 0);
     }
 
@@ -85,6 +88,7 @@ class PickerFlowTest extends TestCase
         $response = $this->get("/api/picker/mobile/callback?state={$state}&code=123&picked_file_ids=file_123");
 
         $response->assertRedirect();
+
         $this->assertDatabaseHas('picker_mobile_returns', [
             'user_id' => $user->id,
             'status' => 'failed',
@@ -106,6 +110,7 @@ class PickerFlowTest extends TestCase
         $response = $this->get("/api/picker/mobile/callback?state={$state}&code=123&picked_file_ids=file_123");
 
         $response->assertRedirect();
+
         $this->assertDatabaseHas('picker_mobile_returns', [
             'user_id' => $user->id,
             'status' => 'failed',
@@ -124,7 +129,7 @@ class PickerFlowTest extends TestCase
 
         $this->mock(GoogleDriveClient::class, function ($mock) {
             $mock->shouldReceive('getFile')->andReturn([
-                'id' => '', // Empty ID
+                'id' => '',
                 'name' => 'Test File',
                 'mime_type' => 'application/pdf',
                 'web_view_link' => 'https://drive.google.com/...',
@@ -136,22 +141,24 @@ class PickerFlowTest extends TestCase
         $response = $this->get("/api/picker/mobile/callback?state={$state}&code=123&picked_file_ids=file_123");
 
         $response->assertRedirect();
+
         $this->assertDatabaseHas('picker_mobile_returns', [
             'user_id' => $user->id,
             'status' => 'failed',
             'error_code' => 'file_not_accessible',
         ]);
+
         $this->assertDatabaseCount('picker_tickets', 0);
     }
 
     public function test_web_complete_fails_on_missing_drive_file_id(): void
     {
         $user = User::factory()->create();
-        $state = $this->createValidSession($user);
+        $state = $this->createValidSession($user, 'web');
 
         $this->mock(GoogleDriveClient::class, function ($mock) {
             $mock->shouldReceive('getFile')->andReturn([
-                'id' => '', // Empty ID
+                'id' => '',
                 'name' => 'Test File',
                 'mime_type' => 'application/pdf',
                 'web_view_link' => 'https://drive.google.com/...',
@@ -161,56 +168,60 @@ class PickerFlowTest extends TestCase
         $this->mockValidCredentials();
 
         config(['app.url' => 'https://brooklynai.com']);
+
         $response = $this->postJson('/api/picker/complete', [
             'state' => $state,
-            'file_id' => 'file_123'
+            'file_id' => 'file_123',
         ], [
-            'Origin' => 'https://brooklynai.com'
+            'Origin' => 'https://brooklynai.com',
         ]);
 
         $response->assertOk();
         $response->assertJson([
             'status' => 'failed',
-            'error' => 'file_not_accessible'
+            'error' => 'file_not_accessible',
         ]);
+
         $this->assertDatabaseCount('picker_tickets', 0);
     }
 
     public function test_origin_validation_accepts_valid_referer_when_origin_absent(): void
     {
         config(['app.url' => 'https://brooklynai.com']);
+
         $response = $this->postJson('/api/picker/complete', [
             'state' => str_repeat('a', 32),
-            'file_id' => 'fake_id'
+            'file_id' => 'fake_id',
         ], [
-            'Referer' => 'https://brooklynai.com/some-page'
+            'Referer' => 'https://brooklynai.com/some-page',
         ]);
 
-        // Should pass origin middleware and fail state validation (410)
         $response->assertStatus(410);
     }
 
     public function test_origin_validation_rejects_invalid_referer_when_origin_absent(): void
     {
         config(['app.url' => 'https://brooklynai.com']);
+
         $response = $this->postJson('/api/picker/complete', [
             'state' => str_repeat('a', 32),
-            'file_id' => 'fake_id'
+            'file_id' => 'fake_id',
         ], [
-            'Referer' => 'https://evil.com/some-page'
+            'Referer' => 'https://evil.com/some-page',
         ]);
 
-        $response->assertStatus(403); // Rejected by middleware
+        $response->assertStatus(403);
     }
 
     public function test_origin_validation_accepts_valid_origin(): void
     {
         config(['app.url' => 'https://brooklynai.com']);
+
         $response = $this->postJson('/api/picker/complete', [
             'state' => str_repeat('a', 32),
-            'file_id' => 'fake_id'
+            'file_id' => 'fake_id',
         ], [
-            'Origin' => 'https://brooklynai.com'
+            'Origin' => 'https://brooklynai.com',
         ]);
 
         $response->assertStatus(410);
@@ -219,52 +230,82 @@ class PickerFlowTest extends TestCase
     public function test_origin_validation_rejects_scheme_mismatch(): void
     {
         config(['app.url' => 'https://brooklynai.com']);
-        $response = $this->postJson('/api/picker/complete', ['state' => str_repeat('a', 32), 'file_id' => 'fake_id'], [
-            'Origin' => 'http://brooklynai.com'
+
+        $response = $this->postJson('/api/picker/complete', [
+            'state' => str_repeat('a', 32),
+            'file_id' => 'fake_id',
+        ], [
+            'Origin' => 'http://brooklynai.com',
         ]);
+
         $response->assertStatus(403);
     }
 
     public function test_origin_validation_rejects_host_mismatch(): void
     {
         config(['app.url' => 'https://brooklynai.com']);
-        $response = $this->postJson('/api/picker/complete', ['state' => str_repeat('a', 32), 'file_id' => 'fake_id'], [
-            'Origin' => 'https://evil.com'
+
+        $response = $this->postJson('/api/picker/complete', [
+            'state' => str_repeat('a', 32),
+            'file_id' => 'fake_id',
+        ], [
+            'Origin' => 'https://evil.com',
         ]);
+
         $response->assertStatus(403);
     }
 
     public function test_origin_validation_rejects_port_mismatch(): void
     {
         config(['app.url' => 'https://brooklynai.com']);
-        $response = $this->postJson('/api/picker/complete', ['state' => str_repeat('a', 32), 'file_id' => 'fake_id'], [
-            'Origin' => 'https://brooklynai.com:8080'
+
+        $response = $this->postJson('/api/picker/complete', [
+            'state' => str_repeat('a', 32),
+            'file_id' => 'fake_id',
+        ], [
+            'Origin' => 'https://brooklynai.com:8080',
         ]);
+
         $response->assertStatus(403);
     }
 
     public function test_origin_validation_rejects_missing_origin_and_referer(): void
     {
         config(['app.url' => 'https://brooklynai.com']);
-        $response = $this->postJson('/api/picker/complete', ['state' => str_repeat('a', 32), 'file_id' => 'fake_id']);
+
+        $response = $this->postJson('/api/picker/complete', [
+            'state' => str_repeat('a', 32),
+            'file_id' => 'fake_id',
+        ]);
+
         $response->assertStatus(403);
     }
 
     public function test_origin_validation_rejects_invalid_scheme(): void
     {
         config(['app.url' => 'https://brooklynai.com']);
-        $response = $this->postJson('/api/picker/complete', ['state' => str_repeat('a', 32), 'file_id' => 'fake_id'], [
-            'Origin' => 'ftp://brooklynai.com'
+
+        $response = $this->postJson('/api/picker/complete', [
+            'state' => str_repeat('a', 32),
+            'file_id' => 'fake_id',
+        ], [
+            'Origin' => 'ftp://brooklynai.com',
         ]);
+
         $response->assertStatus(403);
     }
 
     public function test_origin_validation_rejects_userinfo_in_origin(): void
     {
         config(['app.url' => 'https://brooklynai.com']);
-        $response = $this->postJson('/api/picker/complete', ['state' => str_repeat('a', 32), 'file_id' => 'fake_id'], [
-            'Origin' => 'https://user:pass@brooklynai.com'
+
+        $response = $this->postJson('/api/picker/complete', [
+            'state' => str_repeat('a', 32),
+            'file_id' => 'fake_id',
+        ], [
+            'Origin' => 'https://user:pass@brooklynai.com',
         ]);
+
         $response->assertStatus(403);
     }
 
@@ -272,90 +313,115 @@ class PickerFlowTest extends TestCase
     {
         config(['app.url' => 'https://brooklynai.com']);
 
-        $response = $this->postJson('/api/picker/complete', ['state' => str_repeat('a', 32), 'file_id' => 'fake_id'], [
-            'Origin' => 'https://brooklynai.com/some-path'
+        $response = $this->postJson('/api/picker/complete', [
+            'state' => str_repeat('a', 32),
+            'file_id' => 'fake_id',
+        ], [
+            'Origin' => 'https://brooklynai.com/some-path',
         ]);
+
         $response->assertStatus(403);
 
-        $response = $this->postJson('/api/picker/complete', ['state' => str_repeat('a', 32), 'file_id' => 'fake_id'], [
-            'Origin' => 'https://brooklynai.com?query=1'
+        $response = $this->postJson('/api/picker/complete', [
+            'state' => str_repeat('a', 32),
+            'file_id' => 'fake_id',
+        ], [
+            'Origin' => 'https://brooklynai.com?query=1',
         ]);
+
         $response->assertStatus(403);
     }
 
     public function test_origin_validation_accepts_valid_referer_with_path(): void
     {
         config(['app.url' => 'https://brooklynai.com']);
-        $response = $this->postJson('/api/picker/complete', ['state' => str_repeat('a', 32), 'file_id' => 'fake_id'], [
-            'Referer' => 'https://brooklynai.com/some/deep/path?query=123'
+
+        $response = $this->postJson('/api/picker/complete', [
+            'state' => str_repeat('a', 32),
+            'file_id' => 'fake_id',
+        ], [
+            'Referer' => 'https://brooklynai.com/some/deep/path?query=123',
         ]);
 
-        // Should pass middleware and fail state validation (410)
         $response->assertStatus(410);
     }
 
     public function test_origin_validation_accepts_https_default_ports(): void
     {
-        // Test 1: Explicit 443 Origin matching implicit app.url
         config(['app.url' => 'https://brooklynai.com:443']);
-        $response = $this->postJson('/api/picker/complete', ['state' => str_repeat('a', 32), 'file_id' => 'fake_id'], [
-            'Origin' => 'https://brooklynai.com'
-        ]);
-        $response->assertStatus(410); // Passed middleware
 
-        // Test 2: Implicit 443 Origin matching explicit app.url
-        config(['app.url' => 'https://brooklynai.com']);
-        $response = $this->postJson('/api/picker/complete', ['state' => str_repeat('a', 32), 'file_id' => 'fake_id'], [
-            'Origin' => 'https://brooklynai.com:443'
+        $response = $this->postJson('/api/picker/complete', [
+            'state' => str_repeat('a', 32),
+            'file_id' => 'fake_id',
+        ], [
+            'Origin' => 'https://brooklynai.com',
         ]);
-        $response->assertStatus(410); // Passed middleware
+
+        $response->assertStatus(410);
+
+        config(['app.url' => 'https://brooklynai.com']);
+
+        $response = $this->postJson('/api/picker/complete', [
+            'state' => str_repeat('a', 32),
+            'file_id' => 'fake_id',
+        ], [
+            'Origin' => 'https://brooklynai.com:443',
+        ]);
+
+        $response->assertStatus(410);
     }
 
     public function test_origin_validation_rejects_invalid_origin_even_with_valid_referer(): void
     {
         config(['app.url' => 'https://brooklynai.com']);
+
         $response = $this->postJson('/api/picker/complete', [
             'state' => str_repeat('a', 32),
-            'file_id' => 'fake_id'
+            'file_id' => 'fake_id',
         ], [
             'Origin' => 'https://evil.com',
-            'Referer' => 'https://brooklynai.com/some-page'
+            'Referer' => 'https://brooklynai.com/some-page',
         ]);
+
         $response->assertStatus(403);
     }
 
     public function test_origin_validation_accepts_http_default_port_normalization(): void
     {
-        // Test 1: Explicit 80 Origin matching implicit app.url
         config(['app.url' => 'http://brooklynai.com:80']);
+
         $response = $this->postJson('/api/picker/complete', [
             'state' => str_repeat('a', 32),
-            'file_id' => 'fake_id'
+            'file_id' => 'fake_id',
         ], [
-            'Origin' => 'http://brooklynai.com'
+            'Origin' => 'http://brooklynai.com',
         ]);
+
         $response->assertStatus(410);
 
-        // Test 2: Implicit 80 Origin matching explicit app.url
         config(['app.url' => 'http://brooklynai.com']);
+
         $response = $this->postJson('/api/picker/complete', [
             'state' => str_repeat('a', 32),
-            'file_id' => 'fake_id'
+            'file_id' => 'fake_id',
         ], [
-            'Origin' => 'http://brooklynai.com:80'
+            'Origin' => 'http://brooklynai.com:80',
         ]);
+
         $response->assertStatus(410);
     }
 
     public function test_origin_validation_rejects_referer_with_userinfo(): void
     {
         config(['app.url' => 'https://brooklynai.com']);
+
         $response = $this->postJson('/api/picker/complete', [
             'state' => str_repeat('a', 32),
-            'file_id' => 'fake_id'
+            'file_id' => 'fake_id',
         ], [
-            'Referer' => 'https://user:pass@brooklynai.com/some-page'
+            'Referer' => 'https://user:pass@brooklynai.com/some-page',
         ]);
+
         $response->assertStatus(403);
     }
 
@@ -382,10 +448,21 @@ class PickerFlowTest extends TestCase
         $response = $this->get("/api/picker/mobile/callback?state={$state}&code=123&picked_file_ids=file_123");
 
         $response->assertRedirect();
+
+        // Security headers must be present on the OAuth callback redirect itself.
+        $this->assertStringContainsString(
+            'no-store',
+            $response->headers->get('Cache-Control', '')
+        );
+
+        $response->assertHeader('Pragma', 'no-cache');
+        $response->assertHeader('Referrer-Policy', 'no-referrer');
+
         $this->assertDatabaseHas('picker_tickets', [
             'user_id' => $user->id,
             'file_id' => 'file_123',
         ]);
+
         $this->assertDatabaseHas('picker_mobile_returns', [
             'user_id' => $user->id,
             'status' => 'success',
@@ -412,24 +489,23 @@ class PickerFlowTest extends TestCase
 
         $this->mockValidCredentials();
 
-        // Inject failure at the repository boundary.
-        // If the repository tries to save a successful return, it throws an exception, triggering a rollback.
-        // When the controller catches the exception and saves a failure return, it succeeds.
         $repoMock = Mockery::mock(PickerMobileReturnRepository::class);
+
         $repoMock->shouldReceive('save')
             ->andReturnUsing(function (PickerMobileReturn $return) {
                 if ($return->isSuccess()) {
                     throw new \RuntimeException('Simulated repository failure');
                 }
+
                 return $return;
             });
+
         $this->app->instance(PickerMobileReturnRepository::class, $repoMock);
 
         $response = $this->get("/api/picker/mobile/callback?state={$state}&code=123&picked_file_ids=file_123");
 
         $response->assertRedirect();
 
-        // The ticket action attempted an insert, but the transaction rolled back.
         $this->assertDatabaseCount('picker_tickets', 0);
     }
 
@@ -437,6 +513,7 @@ class PickerFlowTest extends TestCase
     {
         $user = User::factory()->create();
         $rawToken = 'raw_token_123';
+
         PickerMobileReturnModel::create([
             'user_id' => $user->id,
             'token_hash' => hash('sha256', $rawToken),
@@ -450,7 +527,12 @@ class PickerFlowTest extends TestCase
         $response->assertOk();
         $response->assertViewIs('integrations::picker.deep-link-redirect');
         $response->assertViewHas('deepLink', 'brooklynai://picker/result?status=success&ticket=ticket_123');
-        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+
+        $this->assertStringContainsString(
+            'no-store',
+            $response->headers->get('Cache-Control', '')
+        );
+
         $response->assertHeader('Referrer-Policy', 'no-referrer');
     }
 
@@ -458,6 +540,7 @@ class PickerFlowTest extends TestCase
     {
         $user = User::factory()->create();
         $rawToken = 'raw_token_123';
+
         PickerMobileReturnModel::create([
             'user_id' => $user->id,
             'token_hash' => hash('sha256', $rawToken),
@@ -470,13 +553,14 @@ class PickerFlowTest extends TestCase
         $firstAttempt->assertOk();
 
         $secondAttempt = $this->get("/picker/mobile/return?rt={$rawToken}");
-        $secondAttempt->assertStatus(410); // Consumed
+        $secondAttempt->assertStatus(410);
     }
 
     public function test_mobile_return_returns_410_for_expired_token(): void
     {
         $user = User::factory()->create();
         $rawToken = 'expired_token_123';
+
         PickerMobileReturnModel::create([
             'user_id' => $user->id,
             'token_hash' => hash('sha256', $rawToken),
@@ -486,6 +570,7 @@ class PickerFlowTest extends TestCase
         ]);
 
         $response = $this->get("/picker/mobile/return?rt={$rawToken}");
+
         $response->assertStatus(410);
     }
 }

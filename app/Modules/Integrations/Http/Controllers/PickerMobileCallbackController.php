@@ -8,6 +8,7 @@ use App\Modules\Integrations\Application\Actions\ConsumePickerSessionAction;
 use App\Modules\Integrations\Application\Actions\CreateMobileReturnAction;
 use App\Modules\Integrations\Application\Actions\CreatePickerTicketAction;
 use App\Modules\Integrations\Application\DTOs\CreateMobileReturnResult;
+use App\Modules\Integrations\Core\Entities\PickerSession;
 use App\Modules\Integrations\Core\Exceptions\PickerException;
 use App\Modules\Integrations\Infrastructure\Google\Drive\GoogleDriveClient;
 use DateTimeImmutable;
@@ -33,12 +34,12 @@ final class PickerMobileCallbackController extends Controller
         $code = (string) $request->query('code', '');
         $pickedRaw = (string) $request->query('picked_file_ids', '');
 
-        // 1. Consume state
+        // 1. Consume state — MOBILE platform is required here.
         try {
             if ($state === '') {
                 throw PickerException::sessionNotFound();
             }
-            $session = $consumeSession->execute($state, $now);
+            $session = $consumeSession->execute($state, PickerSession::PLATFORM_MOBILE, $now);
         } catch (PickerException) {
             return response()->view('integrations::picker.error', [], 410)
                 ->header('Cache-Control', 'no-store')
@@ -133,9 +134,18 @@ final class PickerMobileCallbackController extends Controller
 
     private function redirectToReturn(CreateMobileReturnResult $result): RedirectResponse
     {
-        return redirect()->away(
+        $response = redirect()->away(
             url('/picker/mobile/return?rt=' . rawurlencode($result->rawReturnToken)),
             302,
         );
+
+        $response->headers->set(
+            'Cache-Control',
+            'no-store, no-cache, must-revalidate, max-age=0'
+        );
+        $response->headers->set('Pragma', 'no-cache');
+        $response->headers->set('Referrer-Policy', 'no-referrer');
+
+        return $response;
     }
 }

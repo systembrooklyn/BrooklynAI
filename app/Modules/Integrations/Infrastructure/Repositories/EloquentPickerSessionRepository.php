@@ -30,10 +30,14 @@ final class EloquentPickerSessionRepository implements PickerSessionRepository
         return $model ? $this->toEntity($model) : null;
     }
 
-    public function markConsumedIfNotYet(int $sessionId, DateTimeImmutable $now): bool
-    {
+    public function markConsumedIfNotYet(
+        int $sessionId,
+        string $expectedPlatform,
+        DateTimeImmutable $now,
+    ): bool {
         $affected = PickerSessionModel::query()
             ->where('id', $sessionId)
+            ->where('platform', $expectedPlatform)
             ->whereNull('consumed_at')
             ->where('expires_at', '>', $now)
             ->update(['consumed_at' => $now]);

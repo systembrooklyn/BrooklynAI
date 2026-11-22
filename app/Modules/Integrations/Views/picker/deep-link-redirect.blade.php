@@ -18,7 +18,7 @@
 
     <script>
         // Attempt to automatically open the app via the custom deep link
-        window.location.href = "{{ $deepLink }}";
+        window.location.href = {{ Js::from($deepLink) }};
 
         // Fallback: If the browser blocks the auto-redirect, the user can click the button above.
     </script>

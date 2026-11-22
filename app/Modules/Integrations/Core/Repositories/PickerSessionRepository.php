@@ -12,8 +12,13 @@ interface PickerSessionRepository
     public function findByNonceHash(string $nonceHash): ?PickerSession;
 
     /**
-     * Atomically set consumed_at only if it is currently null and the row
-     * has not expired. Returns true if the row was updated by this call.
+     * Atomically set consumed_at only if it is currently null, the row has
+     * not expired, and the row's platform equals $expectedPlatform. Returns
+     * true if the row was updated by this call.
      */
-    public function markConsumedIfNotYet(int $sessionId, DateTimeImmutable $now): bool;
+    public function markConsumedIfNotYet(
+        int $sessionId,
+        string $expectedPlatform,
+        DateTimeImmutable $now,
+    ): bool;
 }

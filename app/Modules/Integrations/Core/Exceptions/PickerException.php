@@ -80,6 +80,20 @@ final class PickerException extends RuntimeException
     }
 
     /**
+     * Raised when a session exists, is unconsumed, and is unexpired, but its
+     * platform does not match the consumer's expected platform. The message
+     * deliberately does not name the expected or actual platform, matching
+     * the "do not reveal state" convention of the other session errors.
+     */
+    public static function sessionWrongPlatform(): self
+    {
+        return new self(
+            'Picker session cannot be consumed by this platform.',
+            'picker_session_wrong_platform',
+        );
+    }
+
+    /**
      * Raised when an atomic CAS consume returned false but a re-read shows
      * the row neither missing, nor consumed, nor expired. This is a safe
      * failure that deliberately does NOT report the resource as consumed,

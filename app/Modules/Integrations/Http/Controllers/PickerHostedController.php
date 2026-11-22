@@ -15,9 +15,14 @@ final class PickerHostedController extends Controller
      * GET /picker/hosted?state=<nonce>
      *
      * Renders the Web Blade page. The nonce is the sole auth for this
-     * endpoint. The state row must be present, unconsumed, and unexpired.
-     * Response headers are set here because the page carries a short-lived
-     * credential in the URL.
+     * endpoint. The state row must be present, unconsumed, unexpired, and
+     * of the WEB platform. Response headers are set here because the page
+     * carries a short-lived credential in the URL.
+     *
+     * This endpoint never consumes the session — a MOBILE session is
+     * rejected with the same 410 error view as a missing/consumed/expired
+     * one, which cannot invalidate the mobile session for its own
+     * legitimate consumer.
      */
     public function show(Request $request, PickerSessionRepository $sessions): View|SymfonyResponse
     {
@@ -26,7 +31,11 @@ final class PickerHostedController extends Controller
             ? $sessions->findByNonceHash(hash('sha256', $state))
             : null;
 
-        if ($session === null || $session->isConsumed() || $session->isExpired(new \DateTimeImmutable)) {
+        if ($session === null
+            || $session->isConsumed()
+            || $session->isExpired(new \DateTimeImmutable)
+            || ! $session->isWeb()
+        ) {
             return response()->view('integrations::picker.error', [], 410)
                 ->header('Cache-Control', 'no-store')
                 ->header('Referrer-Policy', 'no-referrer');

@@ -55,4 +55,9 @@ final class PickerSession
     {
         return $this->platform === self::PLATFORM_MOBILE;
     }
+
+    public function isWeb(): bool
+    {
+        return $this->platform === self::PLATFORM_WEB;
+    }
 }

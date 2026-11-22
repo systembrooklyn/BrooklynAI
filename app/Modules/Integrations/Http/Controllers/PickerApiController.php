@@ -9,6 +9,7 @@ use App\Modules\Integrations\Application\Actions\ConsumePickerSessionAction;
 use App\Modules\Integrations\Application\Actions\CreatePickerSessionAction;
 use App\Modules\Integrations\Application\Actions\CreatePickerTicketAction;
 use App\Modules\Integrations\Application\Actions\RedeemPickerTicketAction;
+use App\Modules\Integrations\Core\Entities\PickerSession;
 use App\Modules\Integrations\Core\Exceptions\PickerException;
 use App\Modules\Integrations\Http\Requests\CompletePickerRequest;
 use App\Modules\Integrations\Http\Requests\RedeemPickerTicketRequest;
@@ -67,7 +68,11 @@ final class PickerApiController extends Controller
         $now = new DateTimeImmutable;
 
         try {
-            $session = $consumeSession->execute((string) $request->input('state'), $now);
+            $session = $consumeSession->execute(
+                (string) $request->input('state'),
+                PickerSession::PLATFORM_WEB,
+                $now,
+            );
         } catch (PickerException $e) {
             return response()->json(['status' => 'failed', 'error' => $e->errorCode()], 410);
         }
