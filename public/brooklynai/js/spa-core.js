@@ -2657,7 +2657,7 @@
                 ExecutionPage: Pages.execution,
                 ActivityPage: Pages.activity,
             },
-            etup: function () {
+            setup: function () {
                 // Map path-style URLs (/app/login, /app/connections, ...) to
                 // hash routes BEFORE the first render. Mapping in onMounted
                 // let the dashboard mount and fire API calls on /app/login,
