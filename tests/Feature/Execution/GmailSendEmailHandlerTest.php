@@ -49,6 +49,9 @@ class GmailSendEmailHandlerTest extends TestCase
         $this->assertSame('recipient@example.com', $sender->calls[0]['to']);
         $this->assertSame('Subject Line', $sender->calls[0]['subject']);
         $this->assertSame('Body Content', $sender->calls[0]['htmlBody']);
+        $this->assertSame([], $sender->calls[0]['cc']);
+        $this->assertSame([], $sender->calls[0]['bcc']);
+        $this->assertTrue($sender->calls[0]['isHtml']);
     }
 
     public function test_handler_passes_connection_id_through_to_action(): void
@@ -125,12 +128,18 @@ class GmailSendEmailHandlerTest extends TestCase
                 string $to,
                 string $subject,
                 string $htmlBody,
+                array $cc = [],
+                array $bcc = [],
+                bool $isHtml = true,
             ): ?string {
                 $this->calls[] = [
                     'fromEmail' => $fromEmail,
                     'to' => $to,
                     'subject' => $subject,
                     'htmlBody' => $htmlBody,
+                    'cc' => $cc,
+                    'bcc' => $bcc,
+                    'isHtml' => $isHtml,
                 ];
 
                 return 'fake-message-id';

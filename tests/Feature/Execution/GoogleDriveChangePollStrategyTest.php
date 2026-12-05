@@ -3,6 +3,7 @@
 namespace Tests\Feature\Execution;
 
 use App\Models\User;
+use App\Modules\Execution\Application\Services\DriveTriggerPayloadBuilder;
 use App\Modules\Automation\Infrastructure\Eloquent\WorkflowModel;
 use App\Modules\Automation\Infrastructure\Eloquent\WorkflowTriggerModel;
 use App\Modules\Automation\Infrastructure\Repositories\EloquentWorkflowRepository;
@@ -21,13 +22,66 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_obsolete_triggers_are_safely_skipped(): void
+    {
+        // file_created / file_updated are real triggers now (see
+        // DriveTriggerPollStrategyTest); only genuinely unknown keys
+        // are obsolete.
+        $obsoleteTriggers = ['file_removed_from_access', 'unknown_trigger'];
+
+        foreach ($obsoleteTriggers as $triggerKey) {
+            [$strategy, $trigger] = $this->makeStrategy(
+                triggerKey: $triggerKey,
+                initialRuntimeState: ['page_token' => 'token-1'],
+                changesResponses: [],
+                config: []
+            );
+
+            $result = $strategy->process($this->loadWorkflow($trigger), $this->loadTrigger($trigger), new DateTimeImmutable);
+
+            $this->assertFalse($result->executed, "Trigger {$triggerKey} should not execute.");
+            $this->assertSame('obsolete_trigger', $result->reason, "Trigger {$triggerKey} did not return obsolete_trigger.");
+        }
+    }
+
+    public function test_missing_folder_id_throws_exception(): void
+    {
+        [$strategy, $trigger] = $this->makeStrategy(
+            triggerKey: 'new_or_updated_file_in_folder',
+            initialRuntimeState: ['page_token' => 'token-1'],
+            changesResponses: [],
+            config: []
+        );
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('folder_id is required for this trigger.');
+
+        $strategy->process($this->loadWorkflow($trigger), $this->loadTrigger($trigger), new DateTimeImmutable);
+    }
+
+    public function test_empty_folder_id_throws_exception(): void
+    {
+        [$strategy, $trigger] = $this->makeStrategy(
+            triggerKey: 'new_or_updated_file_in_folder',
+            initialRuntimeState: ['page_token' => 'token-1'],
+            changesResponses: [],
+            config: ['folder_id' => '   ']
+        );
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('folder_id is required for this trigger.');
+
+        $strategy->process($this->loadWorkflow($trigger), $this->loadTrigger($trigger), new DateTimeImmutable);
+    }
+
     public function test_first_call_initializes_page_token(): void
     {
         [$strategy, $trigger] = $this->makeStrategy(
-            triggerKey: 'file_created',
+            triggerKey: 'new_or_updated_file_in_folder',
             initialRuntimeState: null,
             startTokenReturn: 'start-token-1',
             changesResponses: [],
+            config: ['folder_id' => 'folder-123']
         );
 
         $result = $strategy->process($this->loadWorkflow($trigger), $this->loadTrigger($trigger), new DateTimeImmutable);
@@ -39,69 +93,58 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
         $this->assertSame('start-token-1', $refreshed->runtime_state['page_token'] ?? null);
     }
 
-    public function test_subsequent_call_fetches_changes_and_persists_new_token(): void
+    public function test_filters_changes_strictly_by_folder(): void
     {
         [$strategy, $trigger] = $this->makeStrategy(
-            triggerKey: 'file_created',
+            triggerKey: 'new_or_updated_file_in_folder',
             initialRuntimeState: ['page_token' => 'token-1'],
             changesResponses: [
                 [
                     'changes' => [
                         [
-                            'file_id' => 'f1',
+                            'file_id' => 'inside',
                             'removed' => false,
-                            'file' => ['id' => 'f1', 'name' => 'doc.pdf', 'modified_time' => '2026-01-01T00:00:00Z'],
+                            'file' => ['id' => 'inside', 'parents' => ['folder-123'], 'modified_time' => '2026-01-01T00:00:00Z'],
                             'change_type' => 'file',
                         ],
-                    ],
-                    'new_start_page_token' => 'token-2',
-                    'next_page_token' => null,
-                ],
-            ],
-        );
-
-        $result = $strategy->process($this->loadWorkflow($trigger), $this->loadTrigger($trigger), new DateTimeImmutable);
-
-        $this->assertTrue($result->executed);
-        $this->assertSame(1, $result->executionCount);
-
-        $this->assertDatabaseCount('executions', 1);
-
-        $refreshed = WorkflowTriggerModel::query()->where('id', $trigger->id)->first();
-        $this->assertSame('token-2', $refreshed->runtime_state['page_token'] ?? null);
-    }
-
-    public function test_removed_change_only_fires_for_removed_trigger(): void
-    {
-        [$strategy, $trigger] = $this->makeStrategy(
-            triggerKey: 'file_removed_from_access',
-            initialRuntimeState: ['page_token' => 'token-1'],
-            changesResponses: [
-                [
-                    'changes' => [
                         [
-                            'file_id' => 'f1',
-                            'removed' => true,
+                            'file_id' => 'outside',
+                            'removed' => false,
+                            'file' => ['id' => 'outside', 'parents' => ['folder-999'], 'modified_time' => '2026-01-01T00:00:00Z'],
+                            'change_type' => 'file',
+                        ],
+                        [
+                            'file_id' => 'noparents',
+                            'removed' => false,
+                            'file' => ['id' => 'noparents', 'parents' => [], 'modified_time' => '2026-01-01T00:00:00Z'],
+                            'change_type' => 'file',
+                        ],
+                        [
+                            'file_id' => 'missingdata',
+                            'removed' => false,
                             'file' => null,
                             'change_type' => 'file',
-                        ],
+                        ]
                     ],
                     'new_start_page_token' => 'token-2',
                     'next_page_token' => null,
                 ],
             ],
+            config: ['folder_id' => 'folder-123']
         );
 
         $result = $strategy->process($this->loadWorkflow($trigger), $this->loadTrigger($trigger), new DateTimeImmutable);
 
         $this->assertTrue($result->executed);
-        $this->assertSame(1, $result->executionCount);
+        $this->assertSame(1, $result->executionCount); // Only 'inside'
+
+        $this->assertDatabaseCount('executions', 1);
     }
 
     public function test_pagination_processes_all_pages(): void
     {
         [$strategy, $trigger] = $this->makeStrategy(
-            triggerKey: 'file_created',
+            triggerKey: 'new_or_updated_file_in_folder',
             initialRuntimeState: ['page_token' => 'page-1'],
             changesResponses: [
                 [
@@ -109,7 +152,7 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
                         [
                             'file_id' => 'f1',
                             'removed' => false,
-                            'file' => ['id' => 'f1', 'modified_time' => '1'],
+                            'file' => ['id' => 'f1', 'parents' => ['folder-123'], 'modified_time' => '1'],
                             'change_type' => 'file',
                         ],
                     ],
@@ -121,7 +164,7 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
                         [
                             'file_id' => 'f2',
                             'removed' => false,
-                            'file' => ['id' => 'f2', 'modified_time' => '2'],
+                            'file' => ['id' => 'f2', 'parents' => ['folder-123'], 'modified_time' => '2'],
                             'change_type' => 'file',
                         ],
                     ],
@@ -129,6 +172,7 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
                     'next_page_token' => null,
                 ],
             ],
+            config: ['folder_id' => 'folder-123']
         );
 
         $result = $strategy->process($this->loadWorkflow($trigger), $this->loadTrigger($trigger), new DateTimeImmutable);
@@ -142,14 +186,6 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
         $this->assertSame('final-token', $refreshed->runtime_state['page_token'] ?? null);
     }
 
-    /**
-     * Phase 3 P0: verifies that when the polling loop hits MAX_PAGES_PER_TICK
-     * without reaching the final page, the current next-page token is
-     * persisted so the next tick resumes from page N+1 instead of restarting
-     * from page 1. Also verifies idempotency prevents duplicate executions
-     * across ticks and that new_start_page_token is persisted only after the
-     * final page.
-     */
     public function test_pagination_resumes_next_tick_when_max_pages_reached(): void
     {
         $this->assertSame(10, (new \ReflectionClassConstant(
@@ -157,8 +193,6 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
             'MAX_PAGES_PER_TICK'
         ))->getValue(), 'This test assumes MAX_PAGES_PER_TICK = 10. Update the test if the constant changes.');
 
-        // 15 total pages of changes, 1 change per page.
-        // Page 15 is the final page (new_start_page_token set, next_page_token null).
         $changesResponses = [];
         for ($i = 1; $i <= 15; $i++) {
             $changesResponses[] = [
@@ -166,7 +200,7 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
                     [
                         'file_id' => 'file-'.$i,
                         'removed' => false,
-                        'file' => ['id' => 'file-'.$i, 'name' => 'doc-'.$i, 'modified_time' => (string) $i],
+                        'file' => ['id' => 'file-'.$i, 'name' => 'doc-'.$i, 'parents' => ['folder-123'], 'modified_time' => (string) $i],
                         'change_type' => 'file',
                     ],
                 ],
@@ -176,71 +210,54 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
         }
 
         [$strategy, $trigger] = $this->makeStrategy(
-            triggerKey: 'file_created',
+            triggerKey: 'new_or_updated_file_in_folder',
             initialRuntimeState: ['page_token' => 'page-1'],
             changesResponses: $changesResponses,
+            config: ['folder_id' => 'folder-123']
         );
 
         $drive = $this->lastDrive;
-        $this->assertNotNull($drive, 'FakeGoogleDriveClient must be retained for call assertions.');
+        $this->assertNotNull($drive);
 
-        // --- Tick 1 ---
+        // Tick 1
         $result1 = $strategy->process(
             $this->loadWorkflow($trigger),
             $this->loadTrigger($trigger),
             new DateTimeImmutable,
         );
 
-        $this->assertTrue($result1->executed, 'Tick 1 must be executed.');
-        $this->assertSame(10, $result1->executionCount, 'Tick 1 must process exactly MAX_PAGES_PER_TICK (10) pages.');
-
-        $this->assertCount(10, $drive->listChangesCalls, 'Tick 1 must issue exactly 10 listChanges calls.');
+        $this->assertTrue($result1->executed);
+        $this->assertSame(10, $result1->executionCount);
+        $this->assertCount(10, $drive->listChangesCalls);
         $this->assertSame('page-1', $drive->listChangesCalls[0]['page_token']);
         $this->assertSame('page-10', $drive->listChangesCalls[9]['page_token']);
 
         $refreshed1 = WorkflowTriggerModel::query()->where('id', $trigger->id)->first();
-        $this->assertSame(
-            'page-11',
-            $refreshed1->runtime_state['page_token'] ?? null,
-            'Tick 1 must persist the current position (page-11) when MAX_PAGES_PER_TICK is reached.'
-        );
-
+        $this->assertSame('page-11', $refreshed1->runtime_state['page_token'] ?? null);
         $this->assertDatabaseCount('executions', 10);
 
-        // --- Tick 2 ---
+        // Tick 2
         $result2 = $strategy->process(
             $this->loadWorkflow($trigger),
             $this->loadTrigger($trigger),
             new DateTimeImmutable,
         );
 
-        $this->assertTrue($result2->executed, 'Tick 2 must be executed.');
-        $this->assertSame(5, $result2->executionCount, 'Tick 2 must process the remaining 5 pages.');
-
-        $this->assertCount(15, $drive->listChangesCalls, 'Tick 2 must issue exactly 5 additional listChanges calls.');
-        $this->assertSame(
-            'page-11',
-            $drive->listChangesCalls[10]['page_token'],
-            'Tick 2 must resume from page-11, not from page-1.'
-        );
+        $this->assertTrue($result2->executed);
+        $this->assertSame(5, $result2->executionCount);
+        $this->assertCount(15, $drive->listChangesCalls);
+        $this->assertSame('page-11', $drive->listChangesCalls[10]['page_token']);
 
         $refreshed2 = WorkflowTriggerModel::query()->where('id', $trigger->id)->first();
-        $this->assertSame(
-            'final-token',
-            $refreshed2->runtime_state['page_token'] ?? null,
-            'Tick 2 must persist new_start_page_token after reaching the final page.'
-        );
-
+        $this->assertSame('final-token', $refreshed2->runtime_state['page_token'] ?? null);
         $this->assertDatabaseCount('executions', 15);
 
-        // Verify no duplicate idempotency keys across the 15 executions.
         $keys = \App\Modules\Execution\Infrastructure\Eloquent\ExecutionModel::query()
             ->where('workflow_id', $trigger->workflow_id)
             ->pluck('idempotency_key')
             ->all();
 
-        $this->assertCount(15, $keys);
-        $this->assertCount(15, array_unique($keys), 'No duplicate idempotency keys across ticks.');
+        $this->assertCount(15, array_unique($keys));
     }
 
     public function test_unsupported_integration_is_skipped(): void
@@ -274,6 +291,7 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
             new EloquentExecutionRepository,
             new FakeGoogleCredentialsResolver,
             new FakeGoogleDriveClient,
+            new DriveTriggerPayloadBuilder,
             $this->app->make(RunWorkflowAction::class),
         );
 
@@ -286,17 +304,13 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
 
     // ---------------------------------------------------------------------
 
-    /**
-     * Retained per-test between calls within a single test method so the
-     * pagination test can assert on the FakeGoogleDriveClient's call log
-     * after two invocations of process().
-     */
     private ?FakeGoogleDriveClient $lastDrive = null;
 
     private function makeStrategy(
         string $triggerKey,
         ?array $initialRuntimeState,
         array $changesResponses,
+        array $config = [],
         string $startTokenReturn = 'start-token',
     ): array {
         $user = User::factory()->create();
@@ -323,7 +337,7 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
             'trigger_key' => $triggerKey,
             'connection_id' => $connection->id,
             'strategy' => 'poll',
-            'config' => [],
+            'config' => $config,
             'interval_minutes' => 5,
             'runtime_state' => $initialRuntimeState,
         ]);
@@ -340,6 +354,7 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
             new EloquentExecutionRepository,
             new FakeGoogleCredentialsResolver,
             $drive,
+            new DriveTriggerPayloadBuilder,
             $this->app->make(RunWorkflowAction::class),
         );
 
@@ -349,12 +364,8 @@ final class GoogleDriveChangePollStrategyTest extends TestCase
     private function loadWorkflow(WorkflowTriggerModel $trigger): \App\Modules\Automation\Core\Entities\Workflow
     {
         $repo = new EloquentWorkflowRepository;
-        $workflow = $repo->findForUser((int) $trigger->workflow_id, (int) $trigger->workflow_id);
-
-        if ($workflow === null) {
-            $workflowModel = WorkflowModel::findOrFail($trigger->workflow_id);
-            $workflow = $repo->findForUser((int) $workflowModel->user_id, (int) $workflowModel->id);
-        }
+        $workflowModel = WorkflowModel::findOrFail($trigger->workflow_id);
+        $workflow = $repo->findForUser((int) $workflowModel->user_id, (int) $workflowModel->id);
 
         $this->assertNotNull($workflow, 'Workflow could not be loaded for trigger '.$trigger->id);
 

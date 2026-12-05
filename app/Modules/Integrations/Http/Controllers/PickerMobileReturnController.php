@@ -42,6 +42,8 @@ final class PickerMobileReturnController extends Controller
 
         return response()->view('integrations::picker.deep-link-redirect', [
             'deepLink' => $deepLink,
+            'success' => $return->isSuccess(),
+            'errorCode' => $return->isSuccess() ? null : (string) $return->errorCode,
         ], 200, $headers);
     }
 }

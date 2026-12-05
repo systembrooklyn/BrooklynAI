@@ -4,22 +4,6 @@ namespace App\Modules\Connections\Swagger;
 
 use OpenApi\Attributes as OA;
 
-#[OA\Schema(
-    schema: 'Connection',
-    required: ['id', 'provider', 'external_account_id', 'scopes', 'status', 'created_at', 'updated_at'],
-    properties: [
-        new OA\Property(property: 'id', type: 'integer'),
-        new OA\Property(property: 'provider', type: 'string', example: 'google'),
-        new OA\Property(property: 'external_account_id', type: 'string'),
-        new OA\Property(property: 'email', type: 'string', format: 'email', nullable: true),
-        new OA\Property(property: 'display_name', type: 'string', nullable: true),
-        new OA\Property(property: 'scopes', type: 'array', items: new OA\Items(type: 'string')),
-        new OA\Property(property: 'status', type: 'string', enum: ['active', 'error', 'needs_reauth', 'revoked']),
-        new OA\Property(property: 'created_at', type: 'string', format: 'date-time'),
-        new OA\Property(property: 'updated_at', type: 'string', format: 'date-time'),
-    ],
-    type: 'object',
-)]
 class Connections
 {
     #[OA\Get(
@@ -42,6 +26,30 @@ class Connections
         ],
     )]
     public function index(): void {}
+
+    #[OA\Get(
+        path: '/api/connections/{id}',
+        operationId: 'connections.show',
+        tags: ['Connections'],
+        summary: 'Show one user-owned connection, with derived status',
+        description: 'Same Connection object as the list, including capabilities (derived from scopes), has_refresh_token, token_expires_at, needs_reauth and incomplete. Status is stored, but needs_reauth is derived: it is true when the stored status is not active or no refresh token exists. Revocation is only detected when a refresh is attempted (invalid_grant), at which point the stored status is set to needs_reauth.',
+        security: [['bearerAuth' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(ref: '#/components/parameters/AcceptLanguage'),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'OK', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'message', type: 'string'),
+                    new OA\Property(property: 'data', ref: '#/components/schemas/Connection'),
+                ],
+            )),
+            new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
+            new OA\Response(response: 404, ref: '#/components/responses/NotFound'),
+        ],
+    )]
+    public function show(): void {}
 
     #[OA\Post(
         path: '/api/connections/google/start',
@@ -67,6 +75,38 @@ class Connections
         ],
     )]
     public function start(): void {}
+
+    #[OA\Post(
+        path: '/api/connections/{id}/reconnect',
+        operationId: 'connections.reconnect',
+        tags: ['Connections'],
+        summary: 'Reconnect an existing connection (fresh OAuth flow)',
+        description: 'Starts a fresh Google OAuth flow for the same connection. The callback upserts by (user, provider, external account), so the existing connection row is updated in place and workflows keep referencing it by id. `capability` is optional: when omitted it is derived from the connection\'s granted scopes (first capability they authorise; a drive.file connection reconnects as `drive`).',
+        security: [['bearerAuth' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(ref: '#/components/parameters/AcceptLanguage'),
+            new OA\Parameter(ref: '#/components/parameters/XClientPlatform'),
+        ],
+        requestBody: new OA\RequestBody(required: false, content: new OA\JsonContent(
+            properties: [
+                new OA\Property(property: 'capability', type: 'string', nullable: true, example: 'drive'),
+            ],
+        )),
+        responses: [
+            new OA\Response(response: 200, description: 'OK', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'connection_id', type: 'integer'),
+                    new OA\Property(property: 'redirect_url', type: 'string', format: 'uri'),
+                    new OA\Property(property: 'capability', type: 'string'),
+                ],
+            )),
+            new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
+            new OA\Response(response: 404, ref: '#/components/responses/NotFound'),
+            new OA\Response(response: 422, description: 'No reconnectable capability (error: no_reconnectable_capability) or unknown capability.'),
+        ],
+    )]
+    public function reconnect(): void {}
 
     #[OA\Delete(
         path: '/api/connections/{connection}',

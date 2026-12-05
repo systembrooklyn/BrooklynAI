@@ -2,7 +2,7 @@
     "openapi": "3.0.0",
     "info": {
         "title": "BrooklynAI API",
-        "description": "API-only Laravel 12 automation platform. Modular Monolith + DDD.",
+        "description": "API-only Laravel 12 automation platform. Modular Monolith + DDD. Authenticate with a Sanctum bearer token from POST /api/login. Responses are localized with the Accept-Language header (en, ar). Workflow test runs: POST /api/workflows/{id}/test-run/preview then POST /api/workflows/{id}/test-run. Deliberately undocumented here: the internal scheduler tick (POST /api/internal/scheduler/tick, server-to-server), the Meta-facing Facebook leads webhook, and the Facebook account routes under /api/auth/facebook and /api/facebook (pending a product decision to annotate or formally exclude them).",
         "version": "1.0.0"
     },
     "servers": [
@@ -524,6 +524,7 @@
                     "Workflow Triggers"
                 ],
                 "summary": "Create or replace the workflow trigger",
+                "description": "The `config` object is per-trigger. The authoritative field definitions live in `GET /api/catalog`: each trigger's `config` map lists every field with its type, required flag, default, and Picker metadata. Fields with Picker metadata (`form_id`, `spreadsheet_id`, `folder_id`) hold stable Google resource IDs — fill them via `POST /api/picker/attach` instead of typing IDs. Draft saves accept incomplete config; `POST /api/workflows/{id}/validate` and activation enforce the required fields.",
                 "operationId": "workflowTriggers.upsert",
                 "parameters": [
                     {
@@ -550,29 +551,121 @@
                                 "properties": {
                                     "integration_key": {
                                         "type": "string",
-                                        "example": "google.gmail"
+                                        "example": "google.forms"
                                     },
                                     "trigger_key": {
                                         "type": "string",
-                                        "example": "new_email_received"
+                                        "example": "new_form_response"
                                     },
                                     "connection_id": {
                                         "type": "integer",
                                         "nullable": true
                                     },
                                     "interval_minutes": {
+                                        "description": "Poll interval for poll triggers. The trigger runs on the first scheduler tick at or after this interval.",
                                         "type": "integer",
                                         "nullable": true,
                                         "maximum": 1440,
                                         "minimum": 1
                                     },
                                     "config": {
+                                        "description": "Per-trigger config values. Current fields — google.forms/new_form_response: form_id (string, required, Picker: form). google.sheets/spreadsheet_changed: spreadsheet_id (string, required, Picker: spreadsheet). google.sheets/new_row_detected and row_updated: spreadsheet_id (required, Picker), sheet_name (string, required), unique_column_index (integer, required, default 0). google.drive/file_created, file_updated, new_or_updated_file_in_folder: folder_id (string, required, Picker: folder). See GET /api/catalog for the live definitions.",
                                         "type": "object",
                                         "nullable": true,
                                         "additionalProperties": true
                                     }
                                 },
                                 "type": "object"
+                            },
+                            "examples": {
+                                "formsNewResponse": {
+                                    "summary": "Forms — new response",
+                                    "value": {
+                                        "integration_key": "google.forms",
+                                        "trigger_key": "new_form_response",
+                                        "connection_id": 3,
+                                        "interval_minutes": 5,
+                                        "config": {
+                                            "form_id": "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+                                        }
+                                    }
+                                },
+                                "sheetsSpreadsheetChanged": {
+                                    "summary": "Sheets — spreadsheet changed",
+                                    "value": {
+                                        "integration_key": "google.sheets",
+                                        "trigger_key": "spreadsheet_changed",
+                                        "connection_id": 3,
+                                        "interval_minutes": 5,
+                                        "config": {
+                                            "spreadsheet_id": "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+                                        }
+                                    }
+                                },
+                                "sheetsNewRow": {
+                                    "summary": "Sheets — new row detected",
+                                    "value": {
+                                        "integration_key": "google.sheets",
+                                        "trigger_key": "new_row_detected",
+                                        "connection_id": 3,
+                                        "interval_minutes": 5,
+                                        "config": {
+                                            "spreadsheet_id": "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+                                            "sheet_name": "Sheet1",
+                                            "unique_column_index": 0
+                                        }
+                                    }
+                                },
+                                "sheetsRowUpdated": {
+                                    "summary": "Sheets — row updated",
+                                    "value": {
+                                        "integration_key": "google.sheets",
+                                        "trigger_key": "row_updated",
+                                        "connection_id": 3,
+                                        "interval_minutes": 5,
+                                        "config": {
+                                            "spreadsheet_id": "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+                                            "sheet_name": "Sheet1",
+                                            "unique_column_index": 0
+                                        }
+                                    }
+                                },
+                                "driveFileCreated": {
+                                    "summary": "Drive — file created",
+                                    "value": {
+                                        "integration_key": "google.drive",
+                                        "trigger_key": "file_created",
+                                        "connection_id": 3,
+                                        "interval_minutes": 5,
+                                        "config": {
+                                            "folder_id": "1AbCdEfGhIjKlMnOpQrStUvWxYz0123"
+                                        }
+                                    }
+                                },
+                                "driveFileUpdated": {
+                                    "summary": "Drive — file updated",
+                                    "value": {
+                                        "integration_key": "google.drive",
+                                        "trigger_key": "file_updated",
+                                        "connection_id": 3,
+                                        "interval_minutes": 5,
+                                        "config": {
+                                            "folder_id": "1AbCdEfGhIjKlMnOpQrStUvWxYz0123"
+                                        }
+                                    }
+                                },
+                                "driveNewOrUpdated": {
+                                    "summary": "Drive — new or updated file in folder",
+                                    "value": {
+                                        "integration_key": "google.drive",
+                                        "trigger_key": "new_or_updated_file_in_folder",
+                                        "connection_id": 3,
+                                        "interval_minutes": 5,
+                                        "config": {
+                                            "folder_id": "1AbCdEfGhIjKlMnOpQrStUvWxYz0123"
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -701,6 +794,7 @@
                     "Workflow Steps"
                 ],
                 "summary": "Append a workflow step",
+                "description": "The `config` object is per-action. The authoritative field definitions live in `GET /api/catalog`: each action's `config` map lists every field with its type, required flag, default, and Picker metadata. Config values may embed templates such as `{{ trigger.output.email }}` or `{{ steps.1.output.id }}` — `GET /api/workflows/{id}/variables` lists what can be referenced. Fields with Picker metadata (e.g. `spreadsheet_id`) hold stable Google resource IDs filled via `POST /api/picker/attach`. Draft saves accept incomplete config; validate and activation enforce the required fields.",
                 "operationId": "workflowSteps.store",
                 "parameters": [
                     {
@@ -738,12 +832,55 @@
                                         "nullable": true
                                     },
                                     "config": {
+                                        "description": "Per-action config values; see GET /api/catalog for the field definitions of the chosen action. Examples below cover Gmail send_email, Sheets add_new_row, and Drive create_file.",
                                         "type": "object",
                                         "nullable": true,
                                         "additionalProperties": true
                                     }
                                 },
                                 "type": "object"
+                            },
+                            "examples": {
+                                "gmailSendEmail": {
+                                    "summary": "Gmail — send email to the form respondent",
+                                    "value": {
+                                        "integration_key": "google.gmail",
+                                        "action_key": "send_email",
+                                        "connection_id": 3,
+                                        "config": {
+                                            "to": "{{ trigger.output.email }}",
+                                            "subject": "Your registration is confirmed",
+                                            "body": "Hello {{ trigger.output.name }}, thanks for registering.",
+                                            "is_html": false
+                                        }
+                                    }
+                                },
+                                "sheetsAddNewRow": {
+                                    "summary": "Sheets — append the form response as a row",
+                                    "value": {
+                                        "integration_key": "google.sheets",
+                                        "action_key": "add_new_row",
+                                        "connection_id": 3,
+                                        "config": {
+                                            "spreadsheet_id": "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+                                            "range": "Sheet1!A1",
+                                            "values": "[\"{{ trigger.output.email }}\", \"{{ trigger.output.name }}\", \"{{ trigger.output.phone }}\", \"{{ trigger.response_id }}\"]"
+                                        }
+                                    }
+                                },
+                                "driveCreateFile": {
+                                    "summary": "Drive — create a text file per response",
+                                    "value": {
+                                        "integration_key": "google.drive",
+                                        "action_key": "create_file",
+                                        "connection_id": 3,
+                                        "config": {
+                                            "filename": "brooklynai-response-{{ trigger.response_id }}.txt",
+                                            "content": "Email: {{ trigger.output.email }}",
+                                            "mime_type": "text/plain"
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -824,6 +961,7 @@
                     "Workflow Steps"
                 ],
                 "summary": "Replace a workflow step at a position",
+                "description": "Replaces the step's integration, action, connection, and config in place; the position does not change. The `config` object is per-action — see `GET /api/catalog` for the field definitions of the chosen action, and `GET /api/workflows/{id}/variables` for the templates that can be embedded. Draft saves accept incomplete config; validate and activation enforce the required fields.",
                 "operationId": "workflowSteps.update",
                 "parameters": [
                     {
@@ -857,22 +995,41 @@
                                 ],
                                 "properties": {
                                     "integration_key": {
-                                        "type": "string"
+                                        "type": "string",
+                                        "example": "google.gmail"
                                     },
                                     "action_key": {
-                                        "type": "string"
+                                        "type": "string",
+                                        "example": "send_email"
                                     },
                                     "connection_id": {
                                         "type": "integer",
                                         "nullable": true
                                     },
                                     "config": {
+                                        "description": "Per-action config values; see GET /api/catalog for the field definitions of the chosen action.",
                                         "type": "object",
                                         "nullable": true,
                                         "additionalProperties": true
                                     }
                                 },
                                 "type": "object"
+                            },
+                            "examples": {
+                                "gmailSendEmail": {
+                                    "summary": "Gmail — send email to the form respondent",
+                                    "value": {
+                                        "integration_key": "google.gmail",
+                                        "action_key": "send_email",
+                                        "connection_id": 3,
+                                        "config": {
+                                            "to": "{{ trigger.output.email }}",
+                                            "subject": "Your registration is confirmed",
+                                            "body": "Hello {{ trigger.output.name }}, thanks for registering.",
+                                            "is_html": false
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1003,6 +1160,348 @@
                 ]
             }
         },
+        "/api/workflows/{id}/picker-resources": {
+            "get": {
+                "tags": [
+                    "Picker"
+                ],
+                "summary": "List the Picker resources persisted in the trigger and step configs",
+                "description": "What the workflow editor displays: every node's persisted Google resource, enriched from Drive (name, MIME type, link) where the user's connection can resolve it. Needs no live Picker ticket. A resource that cannot be resolved is still listed with its stored ID and `error: resource_unavailable` — one bad resource never fails the whole response.",
+                "operationId": "workflows.pickerResources",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/AcceptLanguage"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "status": {
+                                            "type": "string",
+                                            "enum": [
+                                                "ok"
+                                            ]
+                                        },
+                                        "workflow_id": {
+                                            "type": "integer"
+                                        },
+                                        "trigger": {
+                                            "properties": {
+                                                "node_type": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "trigger"
+                                                    ]
+                                                },
+                                                "node_id": {
+                                                    "description": "Trigger row ID.",
+                                                    "type": "integer",
+                                                    "nullable": true
+                                                },
+                                                "integration_key": {
+                                                    "type": "string"
+                                                },
+                                                "trigger_key": {
+                                                    "type": "string"
+                                                },
+                                                "config_key": {
+                                                    "description": "Config key the resource ID is stored under; null when this node takes no Picker resource.",
+                                                    "type": "string",
+                                                    "nullable": true
+                                                },
+                                                "resource": {
+                                                    "oneOf": [
+                                                        {
+                                                            "$ref": "#/components/schemas/PickerResource"
+                                                        }
+                                                    ],
+                                                    "nullable": true
+                                                }
+                                            },
+                                            "type": "object",
+                                            "nullable": true
+                                        },
+                                        "steps": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {
+                                                    "node_type": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                            "action"
+                                                        ]
+                                                    },
+                                                    "node_id": {
+                                                        "description": "Step position (1-based), not the row ID.",
+                                                        "type": "integer"
+                                                    },
+                                                    "integration_key": {
+                                                        "type": "string"
+                                                    },
+                                                    "action_key": {
+                                                        "type": "string"
+                                                    },
+                                                    "config_key": {
+                                                        "type": "string",
+                                                        "nullable": true
+                                                    },
+                                                    "resource": {
+                                                        "oneOf": [
+                                                            {
+                                                                "$ref": "#/components/schemas/PickerResource"
+                                                            }
+                                                        ],
+                                                        "nullable": true
+                                                    }
+                                                },
+                                                "type": "object"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthorized"
+                    },
+                    "403": {
+                        "description": "Workflow belongs to another user",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "workflow_not_owned"
+                                            ]
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workflow not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "workflow_not_found"
+                                            ]
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/workflows/{id}/variables": {
+            "get": {
+                "tags": [
+                    "Workflows"
+                ],
+                "summary": "List template variables available to a step's config fields",
+                "description": "Mirrors what the template resolver can actually resolve: `trigger.*` paths from the trigger payload and `steps.N.output.*` paths from earlier steps' outputs. Paths for actions without a verified output shape are deliberately absent — only the `steps.N.output` object itself is listed for them. With `?for_step=N`, only the trigger and steps before N are listed; without it, every step is listed.",
+                "operationId": "workflows.variables",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "for_step",
+                        "in": "query",
+                        "description": "1-based step position the variables are being picked for.",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/AcceptLanguage"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "properties": {
+                                                "workflow_id": {
+                                                    "type": "integer"
+                                                },
+                                                "for_step": {
+                                                    "type": "integer",
+                                                    "nullable": true
+                                                },
+                                                "variables": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/components/schemas/WorkflowVariable"
+                                                    }
+                                                }
+                                            },
+                                            "type": "object"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthorized"
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
+                    },
+                    "422": {
+                        "description": "for_step is not a positive integer",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "example": "for_step must be a positive integer."
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/workflows/{id}/validate": {
+            "post": {
+                "tags": [
+                    "Workflows"
+                ],
+                "summary": "Validate the saved workflow configuration without persisting or activating",
+                "description": "The editor's pre-activation check. Always returns 200 (except 404 for a missing or not-owned workflow); validity is in the body so the editor can display every error at once. Locations are `trigger` or `step:<position>` (1-based). Checks: trigger present, known integration/trigger/action, catalog node implemented (unimplemented nodes report `not_implemented`), required fields non-empty, template syntax, and connection capability/scopes. Nothing is persisted and the workflow status does not change.",
+                "operationId": "workflows.validate",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/AcceptLanguage"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Validation result (valid or not — check `data.valid`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "properties": {
+                                                "valid": {
+                                                    "type": "boolean"
+                                                },
+                                                "errors": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "properties": {
+                                                            "location": {
+                                                                "type": "string",
+                                                                "example": "step:2"
+                                                            },
+                                                            "code": {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "missing_trigger",
+                                                                    "unknown_integration",
+                                                                    "unknown_trigger",
+                                                                    "unknown_action",
+                                                                    "not_implemented",
+                                                                    "incompatible_trigger",
+                                                                    "missing_required_field",
+                                                                    "invalid_template",
+                                                                    "missing_connection",
+                                                                    "connection_not_found_or_not_owned",
+                                                                    "unsupported_capability",
+                                                                    "missing_scopes"
+                                                                ]
+                                                            },
+                                                            "message": {
+                                                                "type": "string"
+                                                            }
+                                                        },
+                                                        "type": "object"
+                                                    }
+                                                }
+                                            },
+                                            "type": "object"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthorized"
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
+                    }
+                },
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
         "/api/connections": {
             "get": {
                 "tags": [
@@ -1039,6 +1538,60 @@
                     },
                     "401": {
                         "$ref": "#/components/responses/Unauthorized"
+                    }
+                },
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/connections/{id}": {
+            "get": {
+                "tags": [
+                    "Connections"
+                ],
+                "summary": "Show one user-owned connection, with derived status",
+                "description": "Same Connection object as the list, including capabilities (derived from scopes), has_refresh_token, token_expires_at, needs_reauth and incomplete. Status is stored, but needs_reauth is derived: it is true when the stored status is not active or no refresh token exists. Revocation is only detected when a refresh is attempted (invalid_grant), at which point the stored status is set to needs_reauth.",
+                "operationId": "connections.show",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/AcceptLanguage"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/Connection"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthorized"
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
                     }
                 },
                 "security": [
@@ -1102,6 +1655,87 @@
                     },
                     "422": {
                         "$ref": "#/components/responses/ValidationErrorResponse"
+                    }
+                },
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/connections/{id}/reconnect": {
+            "post": {
+                "tags": [
+                    "Connections"
+                ],
+                "summary": "Reconnect an existing connection (fresh OAuth flow)",
+                "description": "Starts a fresh Google OAuth flow for the same connection. The callback upserts by (user, provider, external account), so the existing connection row is updated in place and workflows keep referencing it by id. `capability` is optional: when omitted it is derived from the connection's granted scopes (first capability they authorise; a drive.file connection reconnects as `drive`).",
+                "operationId": "connections.reconnect",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/AcceptLanguage"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XClientPlatform"
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "properties": {
+                                    "capability": {
+                                        "type": "string",
+                                        "example": "drive",
+                                        "nullable": true
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "connection_id": {
+                                            "type": "integer"
+                                        },
+                                        "redirect_url": {
+                                            "type": "string",
+                                            "format": "uri"
+                                        },
+                                        "capability": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthorized"
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
+                    },
+                    "422": {
+                        "description": "No reconnectable capability (error: no_reconnectable_capability) or unknown capability."
                     }
                 },
                 "security": [
@@ -1217,19 +1851,20 @@
                     }
                 ],
                 "requestBody": {
-                    "description": "Leave the body empty to auto-test using the latest email in the connected Gmail inbox.",
+                    "description": "Optional. Omit the body (or send an empty object) to run with an empty trigger payload. To test with a realistic payload, use the test-run endpoints instead — they resolve Latest/Sample/Custom payloads without touching production polling.",
                     "required": false,
                     "content": {
                         "application/json": {
                             "schema": {
                                 "properties": {
                                     "trigger_payload": {
-                                        "description": "Optional. If omitted, the backend auto-fetches the latest Gmail message.",
+                                        "description": "Optional trigger payload for this manual run.",
                                         "type": "object",
                                         "nullable": true,
                                         "additionalProperties": true
                                     },
                                     "idempotency_key": {
+                                        "description": "Optional. Replaying the same key returns the original execution (200) instead of running again. Keys starting with `schedule:` or `gmail:` are reserved and rejected.",
                                         "type": "string",
                                         "nullable": true,
                                         "maxLength": 191
@@ -1318,55 +1953,7 @@
                         }
                     },
                     "422": {
-                        "description": "Validation failed, or no test email available.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "oneOf": [
-                                        {
-                                            "properties": {
-                                                "message": {
-                                                    "type": "string"
-                                                },
-                                                "errors": {
-                                                    "type": "object",
-                                                    "additionalProperties": {
-                                                        "type": "array",
-                                                        "items": {
-                                                            "type": "string"
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            "type": "object"
-                                        },
-                                        {
-                                            "properties": {
-                                                "message": {
-                                                    "type": "string"
-                                                },
-                                                "error": {
-                                                    "type": "string",
-                                                    "enum": [
-                                                        "no_test_email_available",
-                                                        "no_test_email_with_attachments_available"
-                                                    ]
-                                                },
-                                                "context": {
-                                                    "properties": {
-                                                        "requires_attachment": {
-                                                            "type": "boolean"
-                                                        }
-                                                    },
-                                                    "type": "object"
-                                                }
-                                            },
-                                            "type": "object"
-                                        }
-                                    ]
-                                }
-                            }
-                        }
+                        "$ref": "#/components/responses/ValidationErrorResponse"
                     }
                 },
                 "security": [
@@ -1495,6 +2082,310 @@
                 ]
             }
         },
+        "/api/workflows/{id}/test-run/preview": {
+            "post": {
+                "tags": [
+                    "Executions"
+                ],
+                "summary": "Preview a dynamic test run without executing anything",
+                "description": "Resolves the trigger payload for the chosen mode and every step's inputs against it, without invoking any handler and without creating an execution. Modes: `latest` (the most recent real trigger event, read-only — poll cursors and `next_poll_at` are never modified), `sample` (built-in sample data), `custom` (the `payload` you send; required for this mode, 64 KB max). Draft and paused workflows can be previewed. Warnings flag values that would resolve empty or fail at run time.",
+                "operationId": "executions.testPreview",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/AcceptLanguage"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "required": [
+                                    "mode"
+                                ],
+                                "properties": {
+                                    "mode": {
+                                        "type": "string",
+                                        "enum": [
+                                            "latest",
+                                            "sample",
+                                            "custom"
+                                        ]
+                                    },
+                                    "payload": {
+                                        "description": "Custom trigger payload. Required when `mode` is `custom`; ignored otherwise.",
+                                        "type": "object",
+                                        "nullable": true,
+                                        "additionalProperties": true
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Test preview ready",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "example": "Test preview ready."
+                                        },
+                                        "data": {
+                                            "$ref": "#/components/schemas/TestRunPreview"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthorized"
+                    },
+                    "403": {
+                        "description": "Credentials unavailable or connection not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "credentials_unavailable"
+                                            ]
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
+                    },
+                    "422": {
+                        "description": "Test run not possible, no test data, or validation failed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                },
+                                                "error": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "test_requires_trigger",
+                                                        "test_requires_steps",
+                                                        "test_trigger_incomplete",
+                                                        "test_data_unavailable",
+                                                        "test_latest_unsupported"
+                                                    ]
+                                                },
+                                                "context": {
+                                                    "type": "object",
+                                                    "additionalProperties": true
+                                                }
+                                            },
+                                            "type": "object"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/ValidationError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/workflows/{id}/test-run": {
+            "post": {
+                "tags": [
+                    "Executions"
+                ],
+                "summary": "Run a dynamic test execution (actions run for real)",
+                "description": "Executes the workflow with a payload from the latest real event, sample data, or a custom payload (same modes as the preview). Actions run for real — emails are sent, rows are written. The execution is recorded with `trigger_source: test` and a `test:` idempotency key, and never affects production polling: poll cursors, snapshots, and `next_poll_at` are untouched. Draft and paused workflows can be test-run without activating. Preview first (`/test-run/preview`) to see resolved inputs and warnings before running.",
+                "operationId": "executions.testRun",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/AcceptLanguage"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "required": [
+                                    "mode"
+                                ],
+                                "properties": {
+                                    "mode": {
+                                        "type": "string",
+                                        "enum": [
+                                            "latest",
+                                            "sample",
+                                            "custom"
+                                        ]
+                                    },
+                                    "payload": {
+                                        "description": "Custom trigger payload. Required when `mode` is `custom`; ignored otherwise.",
+                                        "type": "object",
+                                        "nullable": true,
+                                        "additionalProperties": true
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Test execution completed (check `data.execution.status` for the run outcome)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "data": {
+                                            "properties": {
+                                                "execution": {
+                                                    "$ref": "#/components/schemas/Execution"
+                                                },
+                                                "test": {
+                                                    "$ref": "#/components/schemas/TestRunPreview"
+                                                }
+                                            },
+                                            "type": "object"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthorized"
+                    },
+                    "403": {
+                        "description": "Credentials unavailable or connection not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "credentials_unavailable"
+                                            ]
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
+                    },
+                    "409": {
+                        "description": "Another execution is already running for this workflow",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Test run not possible, no test data, or validation failed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                },
+                                                "error": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "test_requires_trigger",
+                                                        "test_requires_steps",
+                                                        "test_trigger_incomplete",
+                                                        "test_data_unavailable",
+                                                        "test_latest_unsupported"
+                                                    ]
+                                                },
+                                                "context": {
+                                                    "type": "object",
+                                                    "additionalProperties": true
+                                                }
+                                            },
+                                            "type": "object"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/ValidationError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
         "/api/register": {
             "post": {
                 "tags": [
@@ -1596,7 +2487,7 @@
                     "Authentication"
                 ],
                 "summary": "Authenticate with email and password",
-                "description": "Verifies credentials and returns a Sanctum bearer token. Returns the same 401 body for every credential failure. Rate-limited to 5 attempts per email+IP per minute. During the migration phase, the server may also accept an operator-configured master password for existing users without a usable password.",
+                "description": "Verifies credentials and returns a Sanctum bearer token. Returns the same 401 body for every credential failure. Rate-limited to 5 attempts per email+IP per minute.",
                 "operationId": "auth.login",
                 "parameters": [
                     {
@@ -1928,18 +2819,20 @@
                 }
             }
         },
-        "/api/auth/google/redirect-google": {
+        "/api/auth/google/redirect-spa": {
             "get": {
                 "tags": [
                     "Authentication"
                 ],
-                "summary": "Begin Google login with the full legacy scope set",
-                "operationId": "auth.google.redirectGoogle",
+                "summary": "Begin Google login from the SPA test console",
+                "description": "Same login-only flow as /auth/google/redirect, but Google returns the browser to /auth/google/callback-spa, so the login lands on this server's /app test console instead of the website. Requires GOOGLE_REDIRECT_URI_SPA registered in Google Cloud Console; when unset, falls back to the website callback.",
+                "operationId": "auth.google.redirectSpa",
                 "responses": {
                     "302": {
                         "description": "Redirect to Google OAuth",
                         "headers": {
                             "Location": {
+                                "description": "Google OAuth consent URL",
                                 "schema": {
                                     "type": "string"
                                 }
@@ -1959,6 +2852,43 @@
                 "responses": {
                     "302": {
                         "description": "Redirect to frontend with token",
+                        "headers": {
+                            "Location": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Login failed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/auth/google/callback-spa": {
+            "get": {
+                "tags": [
+                    "Authentication"
+                ],
+                "summary": "Google login callback for the SPA test console",
+                "description": "Reached only by flows started at /auth/google/redirect-spa. Same login handling as /auth/google/callback, but the browser lands on this server's /app test console with ?token= on success or ?google_error=no_access when the account has no access.",
+                "operationId": "auth.google.callbackSpa",
+                "responses": {
+                    "302": {
+                        "description": "Redirect to the test console with token or google_error",
                         "headers": {
                             "Location": {
                                 "schema": {
@@ -3346,41 +4276,201 @@
                 ]
             }
         },
-        "/api/gmail/labels": {
-            "get": {
+        "/api/picker/start": {
+            "post": {
                 "tags": [
-                    "Gmail"
+                    "Picker"
                 ],
-                "summary": "List Gmail labels (read-only)",
-                "operationId": "gmail.labels",
+                "summary": "Start a Google Picker session",
+                "description": "Creates a short-lived Picker session and returns the URL to open. Send `X-Client-Platform: mobile` for the mobile flow (the returned URL begins the onepick OAuth flow that ends at `/api/picker/mobile/callback`); otherwise the web hosted page is used. The user must hold a Google connection with the `drive.file` scope — without one this returns 409 with the connection start URL to send them to first. Picking a file in the Picker grants this app access to that file; the selection itself is completed by `/api/picker/complete` (web) or the mobile callback, which issue a one-time ticket.",
+                "operationId": "picker.start",
                 "parameters": [
                     {
-                        "name": "connection_id",
-                        "in": "query",
-                        "required": false,
-                        "schema": {
-                            "type": "integer"
-                        }
+                        "$ref": "#/components/parameters/XClientPlatform"
                     },
                     {
                         "$ref": "#/components/parameters/AcceptLanguage"
                     }
                 ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "properties": {
+                                    "resource_type": {
+                                        "description": "Restricts what the Picker accepts; enforced server-side again when the selection is completed.",
+                                        "type": "string",
+                                        "default": "drive_file",
+                                        "enum": [
+                                            "drive_file",
+                                            "spreadsheet",
+                                            "form",
+                                            "folder"
+                                        ]
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "Picker session created",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "properties": {
-                                        "message": {
+                                        "picker_url": {
+                                            "description": "URL to open in the browser (web) or external browser (mobile).",
                                             "type": "string"
                                         },
-                                        "data": {
-                                            "type": "array",
-                                            "items": {
-                                                "$ref": "#/components/schemas/GmailLabel"
-                                            }
+                                        "resource_type": {
+                                            "type": "string",
+                                            "enum": [
+                                                "drive_file",
+                                                "spreadsheet",
+                                                "form",
+                                                "folder"
+                                            ]
+                                        },
+                                        "expires_at": {
+                                            "type": "string",
+                                            "format": "date-time"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthorized"
+                    },
+                    "409": {
+                        "description": "No Google connection with the drive.file scope",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "drive_connection_required"
+                                            ]
+                                        },
+                                        "start_url": {
+                                            "type": "string",
+                                            "example": "/api/connections/google/start?capability=drive"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unknown resource_type",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "picker_invalid_resource_type"
+                                            ]
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Session could not be created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "picker_start_failed"
+                                            ]
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/picker/redeem": {
+            "post": {
+                "tags": [
+                    "Picker"
+                ],
+                "summary": "Redeem a Picker ticket for its file (read-only check)",
+                "description": "Resolves a one-time Picker ticket to the file it refers to, without consuming it. Use this to display the picked file; use `/api/picker/attach` to persist the file ID into a workflow node (attach redeems the ticket exactly once). Tickets are single-use and short-lived.",
+                "operationId": "picker.redeem",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/AcceptLanguage"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "required": [
+                                    "ticket"
+                                ],
+                                "properties": {
+                                    "ticket": {
+                                        "type": "string",
+                                        "maxLength": 128,
+                                        "minLength": 32
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Ticket resolved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "status": {
+                                            "type": "string",
+                                            "enum": [
+                                                "ok"
+                                            ]
+                                        },
+                                        "resource_type": {
+                                            "type": "string",
+                                            "enum": [
+                                                "drive_file",
+                                                "spreadsheet",
+                                                "form",
+                                                "folder"
+                                            ]
+                                        },
+                                        "file": {
+                                            "$ref": "#/components/schemas/PickerFile"
                                         }
                                     },
                                     "type": "object"
@@ -3392,10 +4482,45 @@
                         "$ref": "#/components/responses/Unauthorized"
                     },
                     "404": {
-                        "$ref": "#/components/responses/NotFound"
+                        "description": "Ticket not found or not owned by the current user",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "picker_ticket_not_found",
+                                                "picker_ticket_expired"
+                                            ]
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
                     },
-                    "500": {
-                        "description": "Credentials unavailable or Gmail error"
+                    "410": {
+                        "description": "Ticket already consumed or expired — start a new Picker session",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "picker_ticket_consumed",
+                                                "picker_ticket_expired"
+                                            ]
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/ValidationErrorResponse"
                     }
                 },
                 "security": [
@@ -3403,6 +4528,497 @@
                         "bearerAuth": []
                     }
                 ]
+            }
+        },
+        "/api/picker/attach": {
+            "post": {
+                "tags": [
+                    "Picker"
+                ],
+                "summary": "Attach a picked resource to a workflow trigger or step",
+                "description": "Redeems a Picker ticket exactly once and persists the stable Google resource ID into the node's config under the returned `config_key`. The ticket itself is temporary and is never stored on the workflow. `node_id` is the trigger row ID for `node_type: trigger`, and the step POSITION (1-based) for `node_type: action`. On `wrong_resource_type` or `file_not_accessible` the ticket is NOT consumed — the user can pick again.",
+                "operationId": "picker.attach",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/AcceptLanguage"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "required": [
+                                    "ticket",
+                                    "workflow_id",
+                                    "node_type",
+                                    "node_id"
+                                ],
+                                "properties": {
+                                    "ticket": {
+                                        "type": "string",
+                                        "minLength": 1
+                                    },
+                                    "workflow_id": {
+                                        "type": "integer",
+                                        "minimum": 1
+                                    },
+                                    "node_type": {
+                                        "type": "string",
+                                        "enum": [
+                                            "trigger",
+                                            "action"
+                                        ]
+                                    },
+                                    "node_id": {
+                                        "description": "Trigger row ID (node_type=trigger) or step position, 1-based (node_type=action).",
+                                        "type": "integer",
+                                        "minimum": 0
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Resource attached and persisted",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "status": {
+                                            "type": "string",
+                                            "enum": [
+                                                "ok"
+                                            ]
+                                        },
+                                        "workflow_id": {
+                                            "type": "integer"
+                                        },
+                                        "node_type": {
+                                            "type": "string",
+                                            "enum": [
+                                                "trigger",
+                                                "action"
+                                            ]
+                                        },
+                                        "node_id": {
+                                            "type": "integer"
+                                        },
+                                        "resource": {
+                                            "properties": {
+                                                "id": {
+                                                    "type": "string"
+                                                },
+                                                "name": {
+                                                    "type": "string",
+                                                    "nullable": true
+                                                },
+                                                "mime_type": {
+                                                    "type": "string",
+                                                    "nullable": true
+                                                },
+                                                "web_view_link": {
+                                                    "type": "string",
+                                                    "nullable": true
+                                                },
+                                                "resource_type": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "drive_file",
+                                                        "spreadsheet",
+                                                        "form",
+                                                        "folder"
+                                                    ]
+                                                }
+                                            },
+                                            "type": "object"
+                                        },
+                                        "config_key": {
+                                            "description": "Config key the resource ID was stored under (e.g. `spreadsheet_id`).",
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthorized"
+                    },
+                    "403": {
+                        "description": "Workflow belongs to another user",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "workflow_not_owned"
+                                            ]
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workflow, node, or ticket not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "workflow_not_found",
+                                                "node_not_found",
+                                                "picker_ticket_not_found",
+                                                "picker_ticket_not_owned"
+                                            ]
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Ticket already consumed or expired — start a new Picker session",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "picker_ticket_consumed",
+                                                "picker_ticket_expired"
+                                            ]
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Attach rejected or validation failed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "properties": {
+                                                "error": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "unsupported_resource",
+                                                        "wrong_resource_type",
+                                                        "file_not_accessible"
+                                                    ]
+                                                }
+                                            },
+                                            "type": "object"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/ValidationError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/picker/complete": {
+            "post": {
+                "tags": [
+                    "Picker"
+                ],
+                "summary": "Complete a web Picker selection (hosted page callback)",
+                "description": "Called by the hosted Picker page's JavaScript after the user picks a file — not by API clients directly. The session `state` nonce in the body is the sole auth, and the request Origin must match the app origin. The picked file is verified through the user's Drive connection and checked against the session's resource type before a one-time ticket is issued. Note the response convention: most failures return HTTP 200 with `{status: failed, error}` so the hosted page can render them; only a missing/consumed/expired session returns 410.",
+                "operationId": "picker.complete",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "required": [
+                                    "state"
+                                ],
+                                "properties": {
+                                    "state": {
+                                        "description": "Session nonce from the picker_url.",
+                                        "type": "string",
+                                        "maxLength": 128,
+                                        "minLength": 32
+                                    },
+                                    "file_id": {
+                                        "description": "Picked Google file ID. Required unless `error` is sent.",
+                                        "type": "string",
+                                        "maxLength": 191
+                                    },
+                                    "error": {
+                                        "description": "Picker-side failure. Required unless `file_id` is sent.",
+                                        "type": "string",
+                                        "enum": [
+                                            "picker_cancelled",
+                                            "consent_denied",
+                                            "picker_error"
+                                        ]
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Selection completed or failed (check `status`)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "properties": {
+                                                "status": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "ok"
+                                                    ]
+                                                },
+                                                "ticket": {
+                                                    "description": "One-time ticket for `/api/picker/redeem` or `/api/picker/attach`.",
+                                                    "type": "string"
+                                                },
+                                                "resource_type": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "drive_file",
+                                                        "spreadsheet",
+                                                        "form",
+                                                        "folder"
+                                                    ]
+                                                },
+                                                "file": {
+                                                    "$ref": "#/components/schemas/PickerFile"
+                                                },
+                                                "expires_at": {
+                                                    "type": "string",
+                                                    "format": "date-time"
+                                                }
+                                            },
+                                            "type": "object"
+                                        },
+                                        {
+                                            "properties": {
+                                                "status": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "failed"
+                                                    ]
+                                                },
+                                                "error": {
+                                                    "description": "e.g. `file_not_accessible`, `wrong_resource_type`, or the Picker-side error sent in the request.",
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "type": "object"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Session missing, consumed, expired, or not a web session",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "status": {
+                                            "type": "string",
+                                            "enum": [
+                                                "failed"
+                                            ]
+                                        },
+                                        "error": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Ticket could not be issued, or validation failed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "properties": {
+                                                "status": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "failed"
+                                                    ]
+                                                },
+                                                "error": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "type": "object"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/ValidationError"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/picker/hosted": {
+            "get": {
+                "tags": [
+                    "Picker"
+                ],
+                "summary": "Hosted Google Picker page (web)",
+                "description": "Browser page opened from the `picker_url` returned by `/api/picker/start`. The `state` nonce is the sole auth; it must be present, unconsumed, unexpired, and a web-platform session. This endpoint never consumes the session — the page's JavaScript completes the selection via `/api/picker/complete`. Served with `Cache-Control: no-store` and `Referrer-Policy: no-referrer` because the URL carries a short-lived credential.",
+                "operationId": "picker.hosted",
+                "parameters": [
+                    {
+                        "name": "state",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Hosted Picker page (HTML)",
+                        "content": {
+                            "text/html": {}
+                        }
+                    },
+                    "410": {
+                        "description": "Session missing, consumed, expired, or a mobile session (HTML error page)",
+                        "content": {
+                            "text/html": {}
+                        }
+                    }
+                }
+            }
+        },
+        "/api/picker/mobile/callback": {
+            "get": {
+                "tags": [
+                    "Picker"
+                ],
+                "summary": "Mobile Picker OAuth callback (onepick)",
+                "description": "Google redirects here after the mobile onepick flow. The `state` nonce must belong to a mobile-platform session; it is consumed exactly once. On success the picked file is verified, a one-time ticket is created, and the browser is redirected (302) to `/picker/mobile/return` with a short-lived return token. A missing session returns the HTML error page (410); a cancelled pick still redirects to the return page carrying the failure.",
+                "operationId": "picker.mobileCallback",
+                "parameters": [
+                    {
+                        "name": "state",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "code",
+                        "in": "query",
+                        "description": "OAuth authorization code from Google; absent when the user cancelled.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "picked_file_ids",
+                        "in": "query",
+                        "description": "Comma-separated picked file IDs from the onepick flow.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "302": {
+                        "description": "Redirect to the mobile return page",
+                        "headers": {
+                            "Location": {
+                                "description": "`/picker/mobile/return?rt=<return-token>`",
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "Session missing, consumed, expired, or not a mobile session (HTML error page)",
+                        "content": {
+                            "text/html": {}
+                        }
+                    }
+                }
+            }
+        },
+        "/picker/mobile/return": {
+            "get": {
+                "tags": [
+                    "Picker"
+                ],
+                "summary": "Mobile Picker return page (deep-link handoff)",
+                "description": "Renders a page that hands the result back to the app via the `brooklynai://picker/result` deep link: `?status=success&ticket=<ticket>` on success (the app then calls `/api/picker/redeem` or `/api/picker/attach` with its Sanctum token), or `?status=failed&error=<code>` on failure. The return token is single-use — reloading this page returns 410, which is expected.",
+                "operationId": "picker.mobileReturn",
+                "parameters": [
+                    {
+                        "name": "rt",
+                        "in": "query",
+                        "description": "Single-use return token from the mobile callback redirect.",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Deep-link redirect page (HTML)",
+                        "content": {
+                            "text/html": {}
+                        }
+                    },
+                    "410": {
+                        "description": "Session missing, consumed, expired, or not a mobile session (HTML error page)",
+                        "content": {
+                            "text/html": {}
+                        }
+                    }
+                }
             }
         },
         "/api/google-sheets": {
@@ -3948,6 +5564,48 @@
     },
     "components": {
         "schemas": {
+            "PickerResource": {
+                "description": "A Google resource persisted in a node config, enriched from Drive for display. `error: resource_unavailable` means the stored ID could not be resolved (deleted, access lost, or no connection); the ID is still listed.",
+                "required": [
+                    "id",
+                    "resource_type"
+                ],
+                "properties": {
+                    "id": {
+                        "description": "Stable Google resource ID stored in the node config.",
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "mime_type": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "web_view_link": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "resource_type": {
+                        "type": "string",
+                        "enum": [
+                            "drive_file",
+                            "spreadsheet",
+                            "form",
+                            "folder"
+                        ]
+                    },
+                    "error": {
+                        "type": "string",
+                        "nullable": true,
+                        "enum": [
+                            "resource_unavailable"
+                        ]
+                    }
+                },
+                "type": "object"
+            },
             "Workflow": {
                 "required": [
                     "id",
@@ -4005,6 +5663,41 @@
                 },
                 "type": "object"
             },
+            "WorkflowStep": {
+                "required": [
+                    "id",
+                    "position",
+                    "integration_key",
+                    "action_key",
+                    "config"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "position": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "integration_key": {
+                        "type": "string",
+                        "example": "google.gmail"
+                    },
+                    "action_key": {
+                        "type": "string",
+                        "example": "send_email"
+                    },
+                    "connection_id": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "config": {
+                        "type": "object",
+                        "additionalProperties": true
+                    }
+                },
+                "type": "object"
+            },
             "WorkflowTrigger": {
                 "required": [
                     "id",
@@ -4049,37 +5742,42 @@
                 },
                 "type": "object"
             },
-            "WorkflowStep": {
+            "WorkflowVariable": {
+                "description": "One template variable the editor can offer. `availability: guaranteed` means present and non-null in every payload; `optional` means present but possibly null (null resolves to an empty string in templates).",
                 "required": [
-                    "id",
-                    "position",
-                    "integration_key",
-                    "action_key",
-                    "config"
+                    "path",
+                    "label",
+                    "type",
+                    "source",
+                    "description",
+                    "availability"
                 ],
                 "properties": {
-                    "id": {
-                        "type": "integer"
-                    },
-                    "position": {
-                        "type": "integer",
-                        "minimum": 1
-                    },
-                    "integration_key": {
+                    "path": {
                         "type": "string",
-                        "example": "google.gmail"
+                        "example": "trigger.output.email"
                     },
-                    "action_key": {
+                    "label": {
+                        "type": "string"
+                    },
+                    "type": {
                         "type": "string",
-                        "example": "send_email"
+                        "example": "string"
                     },
-                    "connection_id": {
-                        "type": "integer",
-                        "nullable": true
-                    },
-                    "config": {
+                    "source": {
+                        "description": "Where the variable comes from: `{type: trigger, integration_key, trigger_key}` or `{type: step, position, integration_key, action_key}`.",
                         "type": "object",
                         "additionalProperties": true
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "availability": {
+                        "type": "string",
+                        "enum": [
+                            "guaranteed",
+                            "optional"
+                        ]
                     }
                 },
                 "type": "object"
@@ -4129,6 +5827,31 @@
                             "revoked"
                         ]
                     },
+                    "capabilities": {
+                        "description": "Capabilities the granted scopes authorise, derived from scopes (drive.file authorises drive, sheets and forms).",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "has_refresh_token": {
+                        "description": "False when Google never returned a refresh token; the connection can never refresh and is incomplete.",
+                        "type": "boolean"
+                    },
+                    "token_expires_at": {
+                        "description": "Access-token expiry, when known. An expired access token with a refresh token is normal: it is refreshed transparently on use.",
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "needs_reauth": {
+                        "description": "True when status is not active or no refresh token exists. Send the user to reconnect.",
+                        "type": "boolean"
+                    },
+                    "incomplete": {
+                        "description": "True when no refresh token exists. Same condition as needs_reauth for a stored-active connection.",
+                        "type": "boolean"
+                    },
                     "created_at": {
                         "type": "string",
                         "format": "date-time"
@@ -4166,11 +5889,13 @@
                         ]
                     },
                     "trigger_source": {
+                        "description": "`test` marks a Dynamic Run Test execution; test executions never affect production polling.",
                         "type": "string",
                         "enum": [
                             "manual",
                             "poll",
-                            "schedule"
+                            "schedule",
+                            "test"
                         ]
                     },
                     "trigger_payload": {
@@ -4278,6 +6003,143 @@
                 },
                 "type": "object"
             },
+            "TestRunPreview": {
+                "description": "The payload a test run would use and, per step, the config resolved against it — without invoking any handler. Warnings flag values that would fail or come out empty at run time, including empty values embedded inside larger text.",
+                "required": [
+                    "mode",
+                    "payload",
+                    "payload_source",
+                    "steps",
+                    "warnings"
+                ],
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "latest",
+                            "sample",
+                            "custom"
+                        ]
+                    },
+                    "payload": {
+                        "description": "The trigger payload the steps were resolved against.",
+                        "type": "object",
+                        "additionalProperties": true
+                    },
+                    "payload_source": {
+                        "description": "Where the payload came from (e.g. the latest real event, sample data, or the custom payload).",
+                        "type": "string"
+                    },
+                    "steps": {
+                        "type": "array",
+                        "items": {
+                            "properties": {
+                                "position": {
+                                    "type": "integer"
+                                },
+                                "integration_key": {
+                                    "type": "string"
+                                },
+                                "action_key": {
+                                    "type": "string"
+                                },
+                                "resolved_config": {
+                                    "description": "The step config with templates resolved against the test payload.",
+                                    "type": "object",
+                                    "additionalProperties": true
+                                },
+                                "warnings": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/TestRunWarning"
+                                    }
+                                }
+                            },
+                            "type": "object"
+                        }
+                    },
+                    "warnings": {
+                        "description": "All step warnings flattened, each carrying its `step_position`.",
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/TestRunWarning"
+                        }
+                    }
+                },
+                "type": "object"
+            },
+            "TestRunWarning": {
+                "required": [
+                    "code",
+                    "message"
+                ],
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "enum": [
+                            "empty_value",
+                            "invalid_template",
+                            "unresolved_variable",
+                            "step_output_pending"
+                        ]
+                    },
+                    "field": {
+                        "description": "Config field the warning belongs to; null when it is not field-specific.",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "message": {
+                        "type": "string"
+                    },
+                    "step_position": {
+                        "description": "Present on the flattened top-level warnings list.",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "CatalogAction": {
+                "required": [
+                    "action_key",
+                    "label",
+                    "description",
+                    "config"
+                ],
+                "properties": {
+                    "action_key": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "capability": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "config": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "$ref": "#/components/schemas/CatalogField"
+                        }
+                    }
+                },
+                "type": "object"
+            },
+            "CatalogAuth": {
+                "required": [
+                    "type"
+                ],
+                "properties": {
+                    "type": {
+                        "type": "string",
+                        "example": "oauth2"
+                    }
+                },
+                "type": "object"
+            },
             "CatalogField": {
                 "required": [
                     "label",
@@ -4338,88 +6200,27 @@
                         },
                         "type": "object",
                         "nullable": true
-                    }
-                },
-                "type": "object"
-            },
-            "CatalogTrigger": {
-                "required": [
-                    "trigger_key",
-                    "label",
-                    "description",
-                    "strategy",
-                    "config"
-                ],
-                "properties": {
-                    "trigger_key": {
-                        "type": "string"
                     },
-                    "label": {
-                        "type": "string"
-                    },
-                    "description": {
-                        "type": "string"
-                    },
-                    "strategy": {
-                        "type": "string",
-                        "enum": [
-                            "poll",
-                            "webhook",
-                            "provider_push",
-                            "schedule"
-                        ]
-                    },
-                    "capability": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "config": {
+                    "picker": {
+                        "description": "Present when this field must be filled with Google Picker instead of free text. Start a Picker session for the resource_type, then POST the ticket to /api/picker/attach — the stable Google resource ID is persisted under this field's config key.",
+                        "properties": {
+                            "resource_type": {
+                                "type": "string",
+                                "enum": [
+                                    "drive_file",
+                                    "spreadsheet",
+                                    "form",
+                                    "folder"
+                                ]
+                            },
+                            "mime_type": {
+                                "description": "Google MIME type the Picker is restricted to; null for drive_file (any file).",
+                                "type": "string",
+                                "nullable": true
+                            }
+                        },
                         "type": "object",
-                        "additionalProperties": {
-                            "$ref": "#/components/schemas/CatalogField"
-                        }
-                    }
-                },
-                "type": "object"
-            },
-            "CatalogAction": {
-                "required": [
-                    "action_key",
-                    "label",
-                    "description",
-                    "config"
-                ],
-                "properties": {
-                    "action_key": {
-                        "type": "string"
-                    },
-                    "label": {
-                        "type": "string"
-                    },
-                    "description": {
-                        "type": "string"
-                    },
-                    "capability": {
-                        "type": "string",
                         "nullable": true
-                    },
-                    "config": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "$ref": "#/components/schemas/CatalogField"
-                        }
-                    }
-                },
-                "type": "object"
-            },
-            "CatalogAuth": {
-                "required": [
-                    "type"
-                ],
-                "properties": {
-                    "type": {
-                        "type": "string",
-                        "example": "oauth2"
                     }
                 },
                 "type": "object"
@@ -4485,6 +6286,90 @@
                 },
                 "type": "object"
             },
+            "CatalogTrigger": {
+                "required": [
+                    "trigger_key",
+                    "label",
+                    "description",
+                    "strategy",
+                    "config"
+                ],
+                "properties": {
+                    "trigger_key": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "strategy": {
+                        "type": "string",
+                        "enum": [
+                            "poll",
+                            "webhook",
+                            "provider_push",
+                            "schedule"
+                        ]
+                    },
+                    "capability": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "config": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "$ref": "#/components/schemas/CatalogField"
+                        }
+                    }
+                },
+                "type": "object"
+            },
+            "DriveDownloadOutput": {
+                "required": [
+                    "file_id",
+                    "storage_path",
+                    "size"
+                ],
+                "properties": {
+                    "file_id": {
+                        "type": "string"
+                    },
+                    "storage_path": {
+                        "description": "BrooklynAI internal storage path; pass to a subsequent Upload File step as storage_path config",
+                        "type": "string"
+                    },
+                    "size": {
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "DriveExportOutput": {
+                "required": [
+                    "file_id",
+                    "storage_path",
+                    "mime_type",
+                    "size"
+                ],
+                "properties": {
+                    "file_id": {
+                        "type": "string"
+                    },
+                    "storage_path": {
+                        "type": "string"
+                    },
+                    "mime_type": {
+                        "type": "string"
+                    },
+                    "size": {
+                        "description": "Must not exceed 10 MB (Google Drive export limit)",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
             "DriveFile": {
                 "required": [
                     "id",
@@ -4493,7 +6378,6 @@
                 ],
                 "properties": {
                     "id": {
-                        "description": "Google Drive integration for BrooklynAI.\n\nSCOPE: https://www.googleapis.com/auth/drive.file\n\nACCESS LIMITATION:\n  drive.file grants access ONLY to files created by BrooklynAI or\n  selected by the user via Google Picker. Actions here do NOT have\n  access to the user's entire Drive. List Accessible Files and\n  Search Accessible Files return only the app-visible subset.\n\nCATALOG SURFACE:\n  All 14 Drive actions and 3 Drive triggers are exposed through the\n  existing GET /api/catalog endpoint (see Catalog.php, operationId\n  \"catalog.show\"). This Swagger class documents Drive-specific schemas\n  and constraints; it does not add any new HTTP route.\n\n14 ACTIONS:\n  create_file, upload_file, get_file_details, download_file,\n  update_file_metadata, copy_file, move_file, rename_file,\n  delete_file, create_folder, list_accessible_files,\n  search_accessible_files, share_file, export_workspace_file\n\n3 TRIGGERS:\n  file_created, file_updated, file_removed_from_access\n\nTRIGGER STRATEGY:\n  All 3 triggers use TriggerStrategy::Poll (GoogleDriveChangePollStrategy)\n  with Drive Changes API v3 and durable page_token persistence in\n  workflow_triggers.runtime_state JSON.\n\nPICKER FLOW:\n  Web: Google Picker JS API with drive.file scope. Selected file IDs\n       are validated server-side via files.get before use.\n  Mobile/Desktop: OAuth redirect flow with trigger_onepick=true.\n       Only drive.file scope is permitted in this flow.\n\nLIMITATIONS:\n  - drive.file is per-file, not Drive-wide.\n  - \"File Removed from Access\" fires on deletion OR loss of access.\n  - export_workspace_file enforces a 10 MB limit (Drive API limit).\n  - share_file disallows type:anyone in Phase 3 (product restriction).\n  - download_file and export_workspace_file write to internal storage;\n    the storage_path output is not a public URL.",
                         "type": "string"
                     },
                     "name": {
@@ -4579,80 +6463,115 @@
                 },
                 "type": "object"
             },
-            "DriveDownloadOutput": {
+            "PickerFile": {
+                "description": "The Google file a Picker ticket refers to, as verified through the user's Drive connection.",
                 "required": [
                     "file_id",
-                    "storage_path",
-                    "size"
+                    "resource_type"
                 ],
                 "properties": {
                     "file_id": {
-                        "type": "string"
-                    },
-                    "storage_path": {
-                        "description": "BrooklynAI internal storage path; pass to a subsequent Upload File step as storage_path config",
-                        "type": "string"
-                    },
-                    "size": {
-                        "type": "integer"
-                    }
-                },
-                "type": "object"
-            },
-            "DriveExportOutput": {
-                "required": [
-                    "file_id",
-                    "storage_path",
-                    "mime_type",
-                    "size"
-                ],
-                "properties": {
-                    "file_id": {
-                        "type": "string"
-                    },
-                    "storage_path": {
-                        "type": "string"
-                    },
-                    "mime_type": {
-                        "type": "string"
-                    },
-                    "size": {
-                        "description": "Must not exceed 10 MB (Google Drive export limit)",
-                        "type": "integer"
-                    }
-                },
-                "type": "object"
-            },
-            "GmailLabel": {
-                "required": [
-                    "id",
-                    "name",
-                    "type"
-                ],
-                "properties": {
-                    "id": {
                         "type": "string"
                     },
                     "name": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "mime_type": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "resource_type": {
+                        "type": "string",
+                        "enum": [
+                            "drive_file",
+                            "spreadsheet",
+                            "form",
+                            "folder"
+                        ]
+                    },
+                    "web_view_link": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                },
+                "type": "object"
+            },
+            "CapabilityError": {
+                "description": "Workflow capability or compatibility validation failure (HTTP 409).",
+                "required": [
+                    "message",
+                    "error",
+                    "context"
+                ],
+                "properties": {
+                    "message": {
                         "type": "string"
                     },
-                    "type": {
+                    "error": {
+                        "type": "string",
+                        "enum": [
+                            "missing_connection",
+                            "connection_not_found_or_not_owned",
+                            "unsupported_capability",
+                            "missing_scopes",
+                            "unknown_integration",
+                            "unknown_trigger",
+                            "unknown_action",
+                            "incompatible_trigger"
+                        ]
+                    },
+                    "context": {
+                        "type": "object",
+                        "additionalProperties": true
+                    }
+                },
+                "type": "object"
+            },
+            "ErrorResponse": {
+                "description": "Generic error response.",
+                "required": [
+                    "message"
+                ],
+                "properties": {
+                    "message": {
                         "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "ValidationError": {
+                "description": "Laravel FormRequest validation failure (HTTP 422).",
+                "required": [
+                    "message",
+                    "errors"
+                ],
+                "properties": {
+                    "message": {
+                        "type": "string"
+                    },
+                    "errors": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
                     }
                 },
                 "type": "object"
             }
         },
         "responses": {
-            "Unauthorized": {
-                "description": "Unauthenticated.",
+            "GenericError": {
+                "description": "Generic error.",
                 "content": {
                     "application/json": {
                         "schema": {
                             "properties": {
                                 "message": {
-                                    "type": "string",
-                                    "example": "Unauthenticated."
+                                    "type": "string"
                                 }
                             },
                             "type": "object"
@@ -4669,6 +6588,22 @@
                                 "message": {
                                     "type": "string",
                                     "example": "Resource not found."
+                                }
+                            },
+                            "type": "object"
+                        }
+                    }
+                }
+            },
+            "Unauthorized": {
+                "description": "Unauthenticated.",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "properties": {
+                                "message": {
+                                    "type": "string",
+                                    "example": "Unauthenticated."
                                 }
                             },
                             "type": "object"
@@ -4700,21 +6635,6 @@
                         }
                     }
                 }
-            },
-            "GenericError": {
-                "description": "Generic error.",
-                "content": {
-                    "application/json": {
-                        "schema": {
-                            "properties": {
-                                "message": {
-                                    "type": "string"
-                                }
-                            },
-                            "type": "object"
-                        }
-                    }
-                }
             }
         },
         "parameters": {
@@ -4735,14 +6655,15 @@
             "XClientPlatform": {
                 "name": "X-Client-Platform",
                 "in": "header",
-                "description": "Client platform initiating the request. Determines OAuth redirect routing. Supported: `web`, `mobile`. Default: `web`.",
+                "description": "Client platform initiating the request. Determines OAuth redirect routing. Supported: `web`, `mobile`, `spa` (the /app test console; connection and Picker flows return to the console). Default: `web`.",
                 "required": false,
                 "schema": {
                     "type": "string",
                     "default": "web",
                     "enum": [
                         "web",
-                        "mobile"
+                        "mobile",
+                        "spa"
                     ]
                 }
             }
@@ -4783,7 +6704,11 @@
         },
         {
             "name": "Gmail",
-            "description": "Gmail send + label listing"
+            "description": "Gmail send only (gmail.send scope)"
+        },
+        {
+            "name": "Picker",
+            "description": "Google Picker selection flow: session start, hosted page, ticket redeem/attach, mobile return"
         },
         {
             "name": "Calendar",
@@ -4803,7 +6728,7 @@
         },
         {
             "name": "Catalog",
-            "description": "Catalog"
+            "description": "Integration catalog: triggers, actions, capabilities and config metadata"
         }
     ]
 }

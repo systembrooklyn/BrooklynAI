@@ -30,7 +30,10 @@ class GoogleSheetsRowAppender
         $client->setClientId((string) env('GOOGLE_CLIENT_ID'));
         $client->setClientSecret((string) env('GOOGLE_CLIENT_SECRET'));
         $client->setAccessType('offline');
-        $client->addScope('https://www.googleapis.com/auth/spreadsheets');
+        // spreadsheets.values get/update accept drive.file for files
+        // the app created or the user opened with it (approved
+        // allowlist).
+        $client->addScope('https://www.googleapis.com/auth/drive.file');
 
         $expiresIn = 3600;
         if ($credentials->expiresAt !== null) {
@@ -110,7 +113,12 @@ class GoogleSheetsRowAppender
         $endColLetter = $this->numberToLetter(count($headers) - 1);
         $range = "{$sheetName}!{$startCol}{$nextRow}:{$endColLetter}{$nextRow}";
 
-        $body = new GoogleSheetsValueRange(['values' => [$rowData]]);
+        // Google API models are built with setters, not the array
+        // constructor (Google\Model::__construct() declares zero
+        // parameters, so IDEs flag the array form as "too many
+        // arguments" even though it works at runtime).
+        $body = new GoogleSheetsValueRange();
+        $body->setValues([$rowData]);
 
         $service->spreadsheets_values->update(
             $spreadsheetId,

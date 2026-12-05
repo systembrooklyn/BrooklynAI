@@ -2,6 +2,7 @@
 
 namespace App\Modules\Integrations\Core\Entities;
 
+use App\Modules\Integrations\Core\ValueObjects\PickerResourceType;
 use DateTimeImmutable;
 
 final class PickerSession
@@ -10,6 +11,7 @@ final class PickerSession
 
     public const PLATFORM_WEB = 'web';
     public const PLATFORM_MOBILE = 'mobile';
+    public const PLATFORM_SPA = 'spa';
 
     public function __construct(
         public readonly ?int $id,
@@ -18,6 +20,7 @@ final class PickerSession
         public readonly string $platform,
         public readonly DateTimeImmutable $expiresAt,
         public readonly ?DateTimeImmutable $consumedAt,
+        public readonly string $resourceType = PickerResourceType::DEFAULT,
     ) {}
 
     public static function newRawNonce(): string
@@ -30,6 +33,7 @@ final class PickerSession
         string $platform,
         string $rawNonce,
         DateTimeImmutable $now,
+        string $resourceType = PickerResourceType::DEFAULT,
     ): self {
         return new self(
             id: null,
@@ -38,6 +42,7 @@ final class PickerSession
             platform: $platform,
             expiresAt: $now->modify('+' . self::TTL_SECONDS . ' seconds'),
             consumedAt: null,
+            resourceType: $resourceType,
         );
     }
 
@@ -59,5 +64,20 @@ final class PickerSession
     public function isWeb(): bool
     {
         return $this->platform === self::PLATFORM_WEB;
+    }
+
+    public function isSpa(): bool
+    {
+        return $this->platform === self::PLATFORM_SPA;
+    }
+
+    /**
+     * Platforms served by the hosted Picker page: the website (web)
+     * and the SPA test console (spa). They differ only in which
+     * origin the hosted page replies to.
+     */
+    public function isHosted(): bool
+    {
+        return $this->isWeb() || $this->isSpa();
     }
 }

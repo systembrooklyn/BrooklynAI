@@ -6,8 +6,14 @@ use App\Modules\Connections\Core\ValueObjects\ResolvedGoogleCredentials;
 use Google\Client as GoogleClient;
 use Google\Service\Docs as GoogleDocsService;
 use Google\Service\Docs\BatchUpdateDocumentRequest as GoogleDocsBatchUpdateRequest;
+use Google\Service\Docs\DeleteContentRange as GoogleDocsDeleteContentRange;
 use Google\Service\Docs\Document as GoogleDocsDocument;
+use Google\Service\Docs\InsertText as GoogleDocsInsertText;
+use Google\Service\Docs\Location as GoogleDocsLocation;
+use Google\Service\Docs\Range as GoogleDocsRange;
+use Google\Service\Docs\ReplaceAllText as GoogleDocsReplaceAllText;
 use Google\Service\Docs\Request as GoogleDocsRequest;
+use Google\Service\Docs\SubstringMatchCriteria as GoogleDocsSubstringMatchCriteria;
 use Google\Service\Drive as GoogleDriveService;
 use Google\Service\Drive\DriveFile as GoogleDriveFile;
 
@@ -46,7 +52,8 @@ class GoogleDocsClient
     {
         $docs = $this->createDocsService($credentials);
 
-        $document = new GoogleDocsDocument(['title' => $title]);
+        $document = new GoogleDocsDocument;
+        $document->setTitle($title);
 
         $created = $this->dispatchDocsCreate($docs, $document);
 
@@ -92,19 +99,21 @@ class GoogleDocsClient
         $content = $doc->getBody()->getContent();
         $endIndex = $content[count($content) - 1]->getEndIndex();
 
-        $requests = [
-            new GoogleDocsRequest([
-                'insertText' => [
-                    'location' => [
-                        'segmentId' => '',
-                        'index' => $endIndex - 1,
-                    ],
-                    'text' => "\n\n".$text,
-                ],
-            ]),
-        ];
+        $location = new GoogleDocsLocation;
+        $location->setSegmentId('');
+        $location->setIndex($endIndex - 1);
 
-        $batchUpdate = new GoogleDocsBatchUpdateRequest(['requests' => $requests]);
+        $insertText = new GoogleDocsInsertText;
+        $insertText->setLocation($location);
+        $insertText->setText("\n\n".$text);
+
+        $request = new GoogleDocsRequest;
+        $request->setInsertText($insertText);
+
+        $requests = [$request];
+
+        $batchUpdate = new GoogleDocsBatchUpdateRequest;
+        $batchUpdate->setRequests($requests);
         $this->dispatchDocsBatchUpdate($docs, $documentId, $batchUpdate);
 
         return ['message' => 'Text appended successfully.'];
@@ -125,24 +134,31 @@ class GoogleDocsClient
 
         $requests = [];
         if ($safeEndIndex > 1) {
-            $requests[] = new GoogleDocsRequest([
-                'deleteContentRange' => [
-                    'range' => [
-                        'startIndex' => 1,
-                        'endIndex' => $safeEndIndex,
-                    ],
-                ],
-            ]);
+            $range = new GoogleDocsRange;
+            $range->setStartIndex(1);
+            $range->setEndIndex($safeEndIndex);
+
+            $deleteContentRange = new GoogleDocsDeleteContentRange;
+            $deleteContentRange->setRange($range);
+
+            $deleteRequest = new GoogleDocsRequest;
+            $deleteRequest->setDeleteContentRange($deleteContentRange);
+            $requests[] = $deleteRequest;
         }
 
-        $requests[] = new GoogleDocsRequest([
-            'insertText' => [
-                'location' => ['index' => 1],
-                'text' => $newContent,
-            ],
-        ]);
+        $location = new GoogleDocsLocation;
+        $location->setIndex(1);
 
-        $batchUpdate = new GoogleDocsBatchUpdateRequest(['requests' => $requests]);
+        $insertText = new GoogleDocsInsertText;
+        $insertText->setLocation($location);
+        $insertText->setText($newContent);
+
+        $insertRequest = new GoogleDocsRequest;
+        $insertRequest->setInsertText($insertText);
+        $requests[] = $insertRequest;
+
+        $batchUpdate = new GoogleDocsBatchUpdateRequest;
+        $batchUpdate->setRequests($requests);
         $this->dispatchDocsBatchUpdate($docs, $documentId, $batchUpdate);
 
         return ['message' => 'Document updated successfully.'];
@@ -152,9 +168,10 @@ class GoogleDocsClient
     {
         $drive = $this->createDriveService($credentials);
 
-        $this->dispatchDriveUpdateFile($drive, $documentId, new GoogleDriveFile([
-            'trashed' => true,
-        ]));
+        $trashedFile = new GoogleDriveFile;
+        $trashedFile->setTrashed(true);
+
+        $this->dispatchDriveUpdateFile($drive, $documentId, $trashedFile);
 
         return ['message' => 'Document moved to trash.'];
     }
@@ -198,26 +215,31 @@ class GoogleDocsClient
         $docs = $this->createDocsService($credentials);
         $drive = $this->createDriveService($credentials);
 
-        $driveFile = new GoogleDriveFile(['name' => $title]);
+        $driveFile = new GoogleDriveFile;
+        $driveFile->setName($title);
         $copiedFile = $this->dispatchDriveCopy($drive, $templateId, $driveFile);
         $newDocId = $copiedFile->getId();
 
         $requests = [];
         foreach ($data as $key => $value) {
             $placeholder = "{{{$key}}}";
-            $requests[] = new GoogleDocsRequest([
-                'replaceAllText' => [
-                    'containsText' => [
-                        'text' => $placeholder,
-                        'matchCase' => true,
-                    ],
-                    'replaceText' => $value,
-                ],
-            ]);
+
+            $containsText = new GoogleDocsSubstringMatchCriteria;
+            $containsText->setText($placeholder);
+            $containsText->setMatchCase(true);
+
+            $replaceAllText = new GoogleDocsReplaceAllText;
+            $replaceAllText->setContainsText($containsText);
+            $replaceAllText->setReplaceText($value);
+
+            $request = new GoogleDocsRequest;
+            $request->setReplaceAllText($replaceAllText);
+            $requests[] = $request;
         }
 
         if (! empty($requests)) {
-            $batchUpdate = new GoogleDocsBatchUpdateRequest(['requests' => $requests]);
+            $batchUpdate = new GoogleDocsBatchUpdateRequest;
+            $batchUpdate->setRequests($requests);
             $this->dispatchDocsBatchUpdate($docs, $newDocId, $batchUpdate);
         }
 
@@ -316,3 +338,4 @@ class GoogleDocsClient
         return $service->files->export($fileId, $mimeType, $optParams);
     }
 }
+

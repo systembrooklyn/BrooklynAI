@@ -13,6 +13,7 @@ trait MocksSocialiteGoogleUser
 
         $provider = Mockery::mock(\Laravel\Socialite\Contracts\Provider::class);
         $provider->shouldReceive('stateless')->andReturnSelf();
+        $provider->shouldReceive('redirectUrl')->andReturnSelf();
         $provider->shouldReceive('user')->andReturn($googleUser);
 
         Socialite::shouldReceive('driver')->with('google')->andReturn($provider);
@@ -24,6 +25,7 @@ trait MocksSocialiteGoogleUser
     {
         $provider = Mockery::mock(\Laravel\Socialite\Contracts\Provider::class);
         $provider->shouldReceive('stateless')->andReturnSelf();
+        $provider->shouldReceive('redirectUrl')->andReturnSelf();
         $provider->shouldReceive('user')->andThrow($exception);
 
         Socialite::shouldReceive('driver')->with('google')->andReturn($provider);

@@ -24,6 +24,9 @@ final class SendGmailEmailAction
             to: $input->to,
             subject: $input->subject,
             htmlBody: $input->htmlBody,
+            cc: $input->cc,
+            bcc: $input->bcc,
+            isHtml: $input->isHtml,
         );
 
         return new SendGmailEmailResult(

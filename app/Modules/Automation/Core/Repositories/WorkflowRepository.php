@@ -12,6 +12,14 @@ interface WorkflowRepository
     public function findForUser(int $userId, int $workflowId, bool $includeTrashed = false): ?Workflow;
 
     /**
+     * Finds a workflow regardless of owner. Needed only where the
+     * caller must distinguish "does not exist" (404) from "belongs to
+     * someone else" (403) — e.g. Picker attach. Callers that do not
+     * need that distinction must keep using findForUser().
+     */
+    public function findById(int $workflowId, bool $includeTrashed = false): ?Workflow;
+
+    /**
      * @return Workflow[]
      */
     public function listForUser(int $userId, bool $onlyTrashed = false): array;

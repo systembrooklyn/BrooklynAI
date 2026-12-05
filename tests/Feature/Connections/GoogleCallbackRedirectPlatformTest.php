@@ -20,6 +20,7 @@ final class GoogleCallbackRedirectPlatformTest extends TestCase
         config()->set('services.google.connections_redirect', 'https://example.test/callback');
         config()->set('connections.frontend_redirect', 'https://web.example.test');
         config()->set('connections.frontend_redirect_mobile', 'brooklynai://connections/google');
+        config()->set('connections.frontend_redirect_spa', 'https://spa.example.test/app/connections');
     }
 
     public function test_missing_state_redirects_to_web_with_error(): void
@@ -60,6 +61,38 @@ final class GoogleCallbackRedirectPlatformTest extends TestCase
 
         $this->assertStringStartsWith('brooklynai://connections/google', $location);
         $this->assertStringContainsString('status=failed', $location);
+        $this->assertStringContainsString('error=oauth_code_exchange_failed', $location);
+    }
+
+    public function test_spa_state_with_missing_code_redirects_to_spa_with_error(): void
+    {
+        $user = User::factory()->create();
+        $state = $this->seedState($user, 'spa');
+
+        $response = $this->get('/api/connections/google/callback?state='.$state->state);
+
+        $response->assertStatus(302);
+        $location = $response->headers->get('Location');
+
+        // SPA uses the web-style result parameters the console reads.
+        $this->assertStringStartsWith('https://spa.example.test/app/connections', $location);
+        $this->assertStringContainsString('error=oauth_code_exchange_failed', $location);
+        $this->assertStringNotContainsString('status=', $location);
+    }
+
+    public function test_spa_state_falls_back_to_web_redirect_when_spa_redirect_unset(): void
+    {
+        config()->set('connections.frontend_redirect_spa', null);
+
+        $user = User::factory()->create();
+        $state = $this->seedState($user, 'spa');
+
+        $response = $this->get('/api/connections/google/callback?state='.$state->state);
+
+        $response->assertStatus(302);
+        $location = $response->headers->get('Location');
+
+        $this->assertStringStartsWith('https://web.example.test', $location);
         $this->assertStringContainsString('error=oauth_code_exchange_failed', $location);
     }
 

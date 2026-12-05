@@ -5,6 +5,7 @@ namespace App\Modules\Automation\Http\Requests;
 use App\Modules\Integrations\Application\Services\IntegrationCatalog;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpsertWorkflowTriggerRequest extends FormRequest
 {
@@ -20,7 +21,21 @@ class UpsertWorkflowTriggerRequest extends FormRequest
             'trigger_key' => ['required', 'string', 'max:64', $this->triggerMustExist()],
             'connection_id' => 'nullable|integer|min:1',
             'interval_minutes' => 'nullable|integer|min:1|max:1440',
-            'config' => 'nullable|array',
+            'config' => [
+                'nullable',
+                'array',
+                // Drive folder triggers all need a folder to watch.
+                Rule::requiredIf(in_array($this->input('trigger_key'), [
+                    'new_or_updated_file_in_folder',
+                    'file_created',
+                    'file_updated',
+                ], true)),
+            ],
+            'config.folder_id' => [
+                'required_if:trigger_key,new_or_updated_file_in_folder,file_created,file_updated',
+                'string',
+                'min:1',
+            ],
         ];
     }
 

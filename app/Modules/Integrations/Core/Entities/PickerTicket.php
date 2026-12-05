@@ -2,6 +2,7 @@
 
 namespace App\Modules\Integrations\Core\Entities;
 
+use App\Modules\Integrations\Core\ValueObjects\PickerResourceType;
 use DateTimeImmutable;
 
 final class PickerTicket
@@ -18,6 +19,7 @@ final class PickerTicket
         public readonly ?string $webViewLink,
         public readonly DateTimeImmutable $expiresAt,
         public readonly ?DateTimeImmutable $consumedAt,
+        public readonly string $resourceType = PickerResourceType::DEFAULT,
     ) {}
 
     public static function newRawTicket(): string
@@ -33,6 +35,7 @@ final class PickerTicket
         ?string $webViewLink,
         string $rawTicket,
         DateTimeImmutable $now,
+        string $resourceType = PickerResourceType::DEFAULT,
     ): self {
         return new self(
             id: null,
@@ -44,6 +47,7 @@ final class PickerTicket
             webViewLink: $webViewLink,
             expiresAt: $now->modify('+' . self::TTL_SECONDS . ' seconds'),
             consumedAt: null,
+            resourceType: $resourceType,
         );
     }
 
@@ -57,3 +61,4 @@ final class PickerTicket
         return $this->consumedAt !== null;
     }
 }
+

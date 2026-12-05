@@ -22,7 +22,7 @@ final class EloquentOAuthStateRepository implements OAuthStateRepository
         $model->expires_at = $state->expiresAt;
         $model->save();
 
-        return $this->toEntity($model->fresh());
+        return $this->toEntity($model /* fresh() re-select removed: save() already populated id + timestamps */);
     }
 
     public function findByState(string $state): ?OAuthState

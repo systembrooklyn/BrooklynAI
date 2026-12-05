@@ -32,6 +32,7 @@ final class GoogleCalendarIntegration implements IntegrationProvider
                     requiredScopes: [
                         ScopeIdentifier::fromString('https://www.googleapis.com/auth/calendar.events'),
                     ],
+                    implemented: false,
                 ),
                 new ActionDefinition(
                     key: 'update_event',
@@ -40,6 +41,7 @@ final class GoogleCalendarIntegration implements IntegrationProvider
                     requiredScopes: [
                         ScopeIdentifier::fromString('https://www.googleapis.com/auth/calendar.events'),
                     ],
+                    implemented: false,
                 ),
                 new ActionDefinition(
                     key: 'delete_event',
@@ -48,6 +50,7 @@ final class GoogleCalendarIntegration implements IntegrationProvider
                     requiredScopes: [
                         ScopeIdentifier::fromString('https://www.googleapis.com/auth/calendar.events'),
                     ],
+                    implemented: false,
                 ),
                 new ActionDefinition(
                     key: 'list_events',
@@ -56,6 +59,7 @@ final class GoogleCalendarIntegration implements IntegrationProvider
                     requiredScopes: [
                         ScopeIdentifier::fromString('https://www.googleapis.com/auth/calendar.readonly'),
                     ],
+                    implemented: false,
                 ),
                 new ActionDefinition(
                     key: 'get_event',
@@ -64,6 +68,7 @@ final class GoogleCalendarIntegration implements IntegrationProvider
                     requiredScopes: [
                         ScopeIdentifier::fromString('https://www.googleapis.com/auth/calendar.readonly'),
                     ],
+                    implemented: false,
                 ),
             ],
             triggers: [],

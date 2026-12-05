@@ -4,16 +4,6 @@ namespace App\Modules\Integrations\Swagger;
 
 use OpenApi\Attributes as OA;
 
-#[OA\Schema(
-    schema: 'GmailLabel',
-    required: ['id', 'name', 'type'],
-    properties: [
-        new OA\Property(property: 'id', type: 'string'),
-        new OA\Property(property: 'name', type: 'string'),
-        new OA\Property(property: 'type', type: 'string'),
-    ],
-    type: 'object',
-)]
 class Gmail
 {
     #[OA\Post(
@@ -50,28 +40,4 @@ class Gmail
         ],
     )]
     public function send(): void {}
-
-    #[OA\Get(
-        path: '/api/gmail/labels',
-        operationId: 'gmail.labels',
-        tags: ['Gmail'],
-        summary: 'List Gmail labels (read-only)',
-        security: [['bearerAuth' => []]],
-        parameters: [
-            new OA\Parameter(name: 'connection_id', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
-            new OA\Parameter(ref: '#/components/parameters/AcceptLanguage'),
-        ],
-        responses: [
-            new OA\Response(response: 200, description: 'OK', content: new OA\JsonContent(
-                properties: [
-                    new OA\Property(property: 'message', type: 'string'),
-                    new OA\Property(property: 'data', type: 'array', items: new OA\Items(ref: '#/components/schemas/GmailLabel')),
-                ],
-            )),
-            new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
-            new OA\Response(response: 404, ref: '#/components/responses/NotFound'),
-            new OA\Response(response: 500, description: 'Credentials unavailable or Gmail error'),
-        ],
-    )]
-    public function labels(): void {}
 }

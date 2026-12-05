@@ -11,6 +11,7 @@ use App\Modules\Execution\Infrastructure\Eloquent\ExecutionModel;
 use App\Modules\Execution\Infrastructure\Eloquent\ExecutionStepModel;
 use DateTimeImmutable;
 use DateTimeInterface;
+use Illuminate\Support\Facades\DB;
 
 final class EloquentExecutionRepository implements ExecutionRepository
 {
@@ -92,7 +93,7 @@ final class EloquentExecutionRepository implements ExecutionRepository
 
         $model->save();
 
-        return $this->toEntity($model->fresh());
+        return $this->toEntity($model /* fresh() re-select removed: save() already populated id + timestamps */);
     }
 
     public function listStepsForExecution(int $executionId): array
@@ -122,7 +123,7 @@ final class EloquentExecutionRepository implements ExecutionRepository
         $model->finished_at = $step->finishedAt;
         $model->save();
 
-        return $this->stepToEntity($model->fresh());
+        return $this->stepToEntity($model /* fresh() re-select removed: save() already populated id + timestamps */);
     }
 
     public function listFailedPollExecutionRoots(
@@ -163,7 +164,7 @@ final class EloquentExecutionRepository implements ExecutionRepository
 
         return $affected === 1;
     }
-    
+
     public function markStaleRunningAsFailed(DateTimeImmutable $startedBefore): int
     {
         $now = now();

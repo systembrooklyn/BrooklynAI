@@ -174,6 +174,9 @@ class GmailReplyToEmailHandlerTest extends TestCase
                 string $to,
                 string $subject,
                 string $htmlBody,
+                array $cc = [],
+                array $bcc = [],
+                bool $isHtml = true,
             ): ?string {
                 return 'unused';
             }

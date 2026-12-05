@@ -10,6 +10,7 @@ final class OAuthState
 
     public const PLATFORM_WEB = 'web';
     public const PLATFORM_MOBILE = 'mobile';
+    public const PLATFORM_SPA = 'spa';
 
     public function __construct(
         public readonly ?int $id,
@@ -54,5 +55,10 @@ final class OAuthState
     public function isMobile(): bool
     {
         return $this->platform === self::PLATFORM_MOBILE;
+    }
+
+    public function isSpa(): bool
+    {
+        return $this->platform === self::PLATFORM_SPA;
     }
 }

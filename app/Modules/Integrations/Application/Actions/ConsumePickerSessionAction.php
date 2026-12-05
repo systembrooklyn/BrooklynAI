@@ -18,7 +18,9 @@ use DateTimeImmutable;
  *
  * Platform safety: the wrong-platform pre-check happens BEFORE the CAS so a
  * wrong-platform request cannot burn a legitimate nonce. The CAS additionally
- * filters on `platform = $expectedPlatform` as defense-in-depth.
+ * filters on the session's own platform as defense-in-depth. Callers may
+ * accept several platforms (the hosted complete() endpoint serves both the
+ * website and the SPA test console); single-platform callers are unchanged.
  *
  * Concurrency: the CAS is a single `UPDATE` with a `platform =
  * :expectedPlatform AND consumed_at IS NULL AND expires_at > :now` predicate
@@ -33,9 +35,10 @@ final class ConsumePickerSessionAction
 
     public function execute(
         string $rawNonce,
-        string $expectedPlatform,
+        string|array $expectedPlatform,
         DateTimeImmutable $now,
     ): PickerSession {
+        $expectedPlatforms = is_array($expectedPlatform) ? $expectedPlatform : [$expectedPlatform];
         $nonceHash = hash('sha256', $rawNonce);
         $session = $this->sessions->findByNonceHash($nonceHash);
 
@@ -51,12 +54,14 @@ final class ConsumePickerSessionAction
             throw PickerException::sessionExpired();
         }
 
-        if ($session->platform !== $expectedPlatform) {
+        if (! in_array($session->platform, $expectedPlatforms, true)) {
             throw PickerException::sessionWrongPlatform();
         }
 
-        if (! $this->sessions->markConsumedIfNotYet((int) $session->id, $expectedPlatform, $now)) {
-            $this->handleCasFailure($nonceHash, $expectedPlatform, $now);
+        // The CAS still filters on the session's own platform, so the
+        // row-level guard is unchanged for every caller.
+        if (! $this->sessions->markConsumedIfNotYet((int) $session->id, $session->platform, $now)) {
+            $this->handleCasFailure($nonceHash, $expectedPlatforms, $now);
         }
 
         return $session;
@@ -70,7 +75,7 @@ final class ConsumePickerSessionAction
      */
     private function handleCasFailure(
         string $nonceHash,
-        string $expectedPlatform,
+        array $expectedPlatforms,
         DateTimeImmutable $now,
     ): never {
         $current = $this->sessions->findByNonceHash($nonceHash);
@@ -87,7 +92,7 @@ final class ConsumePickerSessionAction
             throw PickerException::sessionExpired();
         }
 
-        if ($current->platform !== $expectedPlatform) {
+        if (! in_array($current->platform, $expectedPlatforms, true)) {
             throw PickerException::sessionWrongPlatform();
         }
 

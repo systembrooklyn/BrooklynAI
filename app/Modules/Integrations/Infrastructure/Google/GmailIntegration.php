@@ -48,9 +48,12 @@ final class GmailIntegration implements IntegrationProvider
                     requiredScopes: [ScopeIdentifier::fromString('https://www.googleapis.com/auth/gmail.send')],
                     capability: 'gmail',
                     fields: [
-                        new FieldDefinition(key: 'to', label: 'To', labelKey: self::NS . '.actions.send_email.fields.to.label', type: 'email', required: true),
+                        new FieldDefinition(key: 'to', label: 'To', labelKey: self::NS . '.actions.send_email.fields.to.label', type: 'email', required: true, description: 'Recipient email address. Accepts a dynamic value such as {{ trigger.output.email }}.', descriptionKey: self::NS . '.actions.send_email.fields.to.description'),
+                        new FieldDefinition(key: 'cc', label: 'CC', labelKey: self::NS . '.actions.send_email.fields.cc.label', type: 'string', required: false, description: 'Optional comma-separated CC addresses, e.g. a@example.com, b@example.com. Accepts dynamic values.', descriptionKey: self::NS . '.actions.send_email.fields.cc.description'),
+                        new FieldDefinition(key: 'bcc', label: 'BCC', labelKey: self::NS . '.actions.send_email.fields.bcc.label', type: 'string', required: false, description: 'Optional comma-separated BCC addresses. Accepts dynamic values.', descriptionKey: self::NS . '.actions.send_email.fields.bcc.description'),
                         new FieldDefinition(key: 'subject', label: 'Subject', labelKey: self::NS . '.actions.send_email.fields.subject.label', type: 'string', required: true),
                         new FieldDefinition(key: 'body', label: 'Body', labelKey: self::NS . '.actions.send_email.fields.body.label', type: 'text', required: true),
+                        new FieldDefinition(key: 'is_html', label: 'HTML body', labelKey: self::NS . '.actions.send_email.fields.is_html.label', type: 'boolean', required: false, description: 'When true (default) the body is sent as HTML; when false it is sent as plain text.', descriptionKey: self::NS . '.actions.send_email.fields.is_html.description', default: true),
                     ],
                 ),
 
@@ -472,8 +475,7 @@ final class GmailIntegration implements IntegrationProvider
                         ),
                     ],
                 ),
-                */
-            ],
+                */],
         );
     }
 }

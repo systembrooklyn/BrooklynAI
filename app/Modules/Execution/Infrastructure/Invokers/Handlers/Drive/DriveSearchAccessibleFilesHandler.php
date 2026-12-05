@@ -37,6 +37,11 @@ final class DriveSearchAccessibleFilesHandler implements ActionHandler
         $pageSize = is_numeric($pageSizeRaw) ? (int) $pageSizeRaw : 100;
         $pageSize = max(1, min($pageSize, 1000));
 
+        // Optional pagination token from a previous response
+        // (next_page_token). Absent/empty means the first page.
+        $pageToken = $resolvedConfig['page_token'] ?? null;
+        $pageToken = is_string($pageToken) && $pageToken !== '' ? $pageToken : null;
+
         $creds = $this->credentials->resolve($userId, $connectionId);
 
         // Prepend trashed=false; the caller's query is composed with it.
@@ -46,6 +51,8 @@ final class DriveSearchAccessibleFilesHandler implements ActionHandler
         //   fullText contains 'invoice'
         $query = ['trashed=false', '('.$searchQuery.')'];
 
-        return $this->drive->listFiles($creds, $query, $pageSize);
+        // GoogleDriveClient::listFiles already returns next_page_token.
+        return $this->drive->listFiles($creds, $query, $pageSize, $pageToken);
     }
 }
+

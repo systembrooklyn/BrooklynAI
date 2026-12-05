@@ -16,11 +16,12 @@ final class EloquentPickerSessionRepository implements PickerSessionRepository
         $model->user_id = $session->userId;
         $model->nonce_hash = $session->nonceHash;
         $model->platform = $session->platform;
+        $model->resource_type = $session->resourceType;
         $model->consumed_at = $session->consumedAt;
         $model->expires_at = $session->expiresAt;
         $model->save();
 
-        return $this->toEntity($model->fresh());
+        return $this->toEntity($model /* fresh() re-select removed: save() already populated id + timestamps */);
     }
 
     public function findByNonceHash(string $nonceHash): ?PickerSession
@@ -54,6 +55,9 @@ final class EloquentPickerSessionRepository implements PickerSessionRepository
             platform: (string) $model->platform,
             expiresAt: $this->toImmutable($model->expires_at) ?? new DateTimeImmutable,
             consumedAt: $this->toImmutable($model->consumed_at),
+            resourceType: $model->resource_type !== null && $model->resource_type !== ''
+                ? (string) $model->resource_type
+                : \App\Modules\Integrations\Core\ValueObjects\PickerResourceType::DEFAULT,
         );
     }
 

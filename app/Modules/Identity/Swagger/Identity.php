@@ -51,7 +51,7 @@ class Identity
         operationId: 'auth.login',
         tags: ['Authentication'],
         summary: 'Authenticate with email and password',
-        description: 'Verifies credentials and returns a Sanctum bearer token. Returns the same 401 body for every credential failure. Rate-limited to 5 attempts per email+IP per minute. During the migration phase, the server may also accept an operator-configured master password for existing users without a usable password.',
+        description: 'Verifies credentials and returns a Sanctum bearer token. Returns the same 401 body for every credential failure. Rate-limited to 5 attempts per email+IP per minute.',
         parameters: [
             new OA\Parameter(ref: '#/components/parameters/AcceptLanguage'),
         ],
@@ -199,17 +199,18 @@ class Identity
     public function googleRedirect(): void {}
 
     #[OA\Get(
-        path: '/api/auth/google/redirect-google',
-        operationId: 'auth.google.redirectGoogle',
+        path: '/api/auth/google/redirect-spa',
+        operationId: 'auth.google.redirectSpa',
         tags: ['Authentication'],
-        summary: 'Begin Google login with the full legacy scope set',
+        summary: 'Begin Google login from the SPA test console',
+        description: 'Same login-only flow as /auth/google/redirect, but Google returns the browser to /auth/google/callback-spa, so the login lands on this server\'s /app test console instead of the website. Requires GOOGLE_REDIRECT_URI_SPA registered in Google Cloud Console; when unset, falls back to the website callback.',
         responses: [
             new OA\Response(response: 302, description: 'Redirect to Google OAuth', headers: [
-                new OA\Header(header: 'Location', schema: new OA\Schema(type: 'string')),
+                new OA\Header(header: 'Location', description: 'Google OAuth consent URL', schema: new OA\Schema(type: 'string')),
             ]),
         ],
     )]
-    public function googleRedirectGoogle(): void {}
+    public function googleRedirectSpa(): void {}
 
     #[OA\Get(
         path: '/api/auth/google/callback',
@@ -226,6 +227,23 @@ class Identity
         ],
     )]
     public function googleCallback(): void {}
+
+    #[OA\Get(
+        path: '/api/auth/google/callback-spa',
+        operationId: 'auth.google.callbackSpa',
+        tags: ['Authentication'],
+        summary: 'Google login callback for the SPA test console',
+        description: 'Reached only by flows started at /auth/google/redirect-spa. Same login handling as /auth/google/callback, but the browser lands on this server\'s /app test console with ?token= on success or ?google_error=no_access when the account has no access.',
+        responses: [
+            new OA\Response(response: 302, description: 'Redirect to the test console with token or google_error', headers: [
+                new OA\Header(header: 'Location', schema: new OA\Schema(type: 'string')),
+            ]),
+            new OA\Response(response: 500, description: 'Login failed', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'error', type: 'string')],
+            )),
+        ],
+    )]
+    public function googleCallbackSpa(): void {}
 
     #[OA\Post(
         path: '/api/logout',
@@ -266,3 +284,4 @@ class Identity
     )]
     public function deactivate(): void {}
 }
+

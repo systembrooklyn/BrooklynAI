@@ -1,0 +1,34 @@
+<?php
+
+namespace App\Modules\Execution\Infrastructure\Invokers\Handlers\Sheets;
+
+use App\Modules\Connections\Core\Contracts\GoogleCredentialsResolver;
+use App\Modules\Execution\Core\Contracts\ActionHandler;
+use App\Modules\Execution\Core\Exceptions\ActionInvocationFailed;
+use App\Modules\Integrations\Infrastructure\Google\Sheets\GoogleSheetsClient;
+
+final class ReadRowsHandler implements ActionHandler
+{
+    public function __construct(
+        private readonly GoogleCredentialsResolver $credentials,
+        private readonly GoogleSheetsClient $client,
+    ) {}
+
+    public function handle(int $userId, ?int $connectionId, array $resolvedConfig): array
+    {
+        $spreadsheetId = $resolvedConfig['spreadsheet_id'] ?? null;
+        $range = $resolvedConfig['range'] ?? null;
+
+        if (! is_string($spreadsheetId) || $spreadsheetId === '') {
+            throw ActionInvocationFailed::forInvalidConfig('spreadsheet_id');
+        }
+        if (! is_string($range) || $range === '') {
+            throw ActionInvocationFailed::forInvalidConfig('range');
+        }
+
+        $creds = $this->credentials->resolve($userId, $connectionId);
+        $values = $this->client->getValues($creds, $spreadsheetId, $range);
+
+        return ['rows' => $values];
+    }
+}

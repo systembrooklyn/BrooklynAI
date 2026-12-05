@@ -18,12 +18,13 @@ final class EloquentPickerTicketRepository implements PickerTicketRepository
         $model->file_id = $ticket->fileId;
         $model->name = $ticket->name;
         $model->mime_type = $ticket->mimeType;
+        $model->resource_type = $ticket->resourceType;
         $model->web_view_link = $ticket->webViewLink;
         $model->consumed_at = $ticket->consumedAt;
         $model->expires_at = $ticket->expiresAt;
         $model->save();
 
-        return $this->toEntity($model->fresh());
+        return $this->toEntity($model /* fresh() re-select removed: save() already populated id + timestamps */);
     }
 
     public function findByTicketHash(string $ticketHash): ?PickerTicket
@@ -57,6 +58,9 @@ final class EloquentPickerTicketRepository implements PickerTicketRepository
             webViewLink: $model->web_view_link !== null ? (string) $model->web_view_link : null,
             expiresAt: $this->toImmutable($model->expires_at) ?? new DateTimeImmutable,
             consumedAt: $this->toImmutable($model->consumed_at),
+            resourceType: $model->resource_type !== null && $model->resource_type !== ''
+                ? (string) $model->resource_type
+                : \App\Modules\Integrations\Core\ValueObjects\PickerResourceType::DEFAULT,
         );
     }
 

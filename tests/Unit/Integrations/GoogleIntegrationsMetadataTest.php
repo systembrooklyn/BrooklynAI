@@ -170,7 +170,7 @@ class GoogleIntegrationsMetadataTest extends TestCase
     }
 
     /**
-     * Phase 3: Drive now exposes 14 actions and 3 triggers.
+     * Phase 3: Drive now exposes 14 actions and 4 triggers.
      */
     public function test_drive_exposes_full_phase_3_catalog(): void
     {
@@ -203,7 +203,7 @@ class GoogleIntegrationsMetadataTest extends TestCase
         sort($triggerKeys);
 
         $this->assertSame(
-            ['file_created', 'file_removed_from_access', 'file_updated'],
+            ['file_created', 'file_updated', 'new_or_updated_file_in_folder'],
             $triggerKeys
         );
 

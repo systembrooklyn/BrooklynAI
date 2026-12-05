@@ -141,17 +141,28 @@ class GoogleAnalyticsService
         string $endDate = 'today'
     ) {
         try {
-            $request = new RunReportRequest([
-                'dimensions' => array_map(fn($d) => new AnalyticsData\Dimension(['name' => $d]), $dimensions),
-                'metrics' => array_map(fn($m) => new AnalyticsData\Metric(['name' => $m]), $metrics),
-                'dateRanges' => [
-                    new AnalyticsData\DateRange([
-                        'startDate' => $startDate,
-                        'endDate' => $endDate,
-                    ])
-                ],
-                'limit' => 1000,
-            ]);
+            // Google\Model::__construct() takes no declared arguments, so
+            // array-constructing models trips IDE "too many arguments"
+            // checks. Build with no-arg constructors + setters instead.
+            $dateRange = new AnalyticsData\DateRange();
+            $dateRange->setStartDate($startDate);
+            $dateRange->setEndDate($endDate);
+
+            $request = new RunReportRequest();
+            $request->setDimensions(array_map(function ($d) {
+                $dimension = new AnalyticsData\Dimension();
+                $dimension->setName($d);
+
+                return $dimension;
+            }, $dimensions));
+            $request->setMetrics(array_map(function ($m) {
+                $metric = new AnalyticsData\Metric();
+                $metric->setName($m);
+
+                return $metric;
+            }, $metrics));
+            $request->setDateRanges([$dateRange]);
+            $request->setLimit(1000);
 
             $response = $this->service->properties->runReport("properties/{$propertyId}", $request);
 
@@ -186,18 +197,20 @@ class GoogleAnalyticsService
         try {
             $realtimeService = new AnalyticsData($this->client);
 
-            $request = new RunRealtimeReportRequest([
-                'metrics' => [
-                    new Metric(['name' => 'activeUsers']),
-                    new Metric(['name' => 'eventCount']),
-                    new Metric(['name' => 'screenPageViews']),
-                    // new Metric(['name' => 'userEngagementDuration']),
-                ],
-                'dimensions' => [
-                    new Dimension(['name' => 'country']),
-                    new Dimension(['name' => 'deviceCategory']),
-                ],
-            ]);
+            $request = new RunRealtimeReportRequest();
+            $request->setMetrics(array_map(function ($name) {
+                $metric = new Metric();
+                $metric->setName($name);
+
+                return $metric;
+            }, ['activeUsers', 'eventCount', 'screenPageViews']));
+            // Metric 'userEngagementDuration' intentionally not requested.
+            $request->setDimensions(array_map(function ($name) {
+                $dimension = new Dimension();
+                $dimension->setName($name);
+
+                return $dimension;
+            }, ['country', 'deviceCategory']));
 
             $response = $realtimeService->properties->runRealtimeReport(
                 "properties/{$propertyId}",
@@ -235,24 +248,22 @@ class GoogleAnalyticsService
         try {
 
 
-            $dateRange = new DateRange([
-                'startDate' => $startDate,
-                'endDate' => $endDate,
-            ]);
+            $dateRange = new DateRange();
+            $dateRange->setStartDate($startDate);
+            $dateRange->setEndDate($endDate);
 
 
             // === 2. Get Event Count, Views, New Users (Today) ===
 
-            $historicalRequest = new RunReportRequest([
-                'metrics' => [
-                    new Metric(['name' => 'eventCount']),
-                    new Metric(['name' => 'screenPageViews']),
-                    new Metric(['name' => 'newUsers']),
-                    new Metric(['name' => 'activeUsers']),
-                ],
-                'dateRanges' => [$dateRange],
-                'limit' => 1,
-            ]);
+            $historicalRequest = new RunReportRequest();
+            $historicalRequest->setMetrics(array_map(function ($name) {
+                $metric = new Metric();
+                $metric->setName($name);
+
+                return $metric;
+            }, ['eventCount', 'screenPageViews', 'newUsers', 'activeUsers']));
+            $historicalRequest->setDateRanges([$dateRange]);
+            $historicalRequest->setLimit(1);
 
             $historicalResponse = $this->service->properties->runReport("properties/{$propertyId}", $historicalRequest);
 
@@ -289,29 +300,29 @@ class GoogleAnalyticsService
     public function getTopPagesByViews(string $propertyId, int $limit = 10)
     {
         try {
-            $request = new RunReportRequest([
-                'dimensions' => [
-                    new Dimension(['name' => 'unifiedScreenName']),
-                ],
-                'metrics' => [
-                    new Metric(['name' => 'screenPageViews']),
-                ],
-                'dateRanges' => [
-                    new DateRange([
-                        'startDate' => 'today',
-                        'endDate' => 'today',
-                    ])
-                ],
-                'orderBys' => [
-                    new OrderBy([
-                        'metric' => new MetricOrderBy([
-                            'metricName' => 'screenPageViews'
-                        ]),
-                        'desc' => true,
-                    ])
-                ],
-                'limit' => $limit,
-            ]);
+            $dateRange = new DateRange();
+            $dateRange->setStartDate('today');
+            $dateRange->setEndDate('today');
+
+            $dimension = new Dimension();
+            $dimension->setName('unifiedScreenName');
+
+            $metric = new Metric();
+            $metric->setName('screenPageViews');
+
+            $metricOrderBy = new MetricOrderBy();
+            $metricOrderBy->setMetricName('screenPageViews');
+
+            $orderBy = new OrderBy();
+            $orderBy->setMetric($metricOrderBy);
+            $orderBy->setDesc(true);
+
+            $request = new RunReportRequest();
+            $request->setDimensions([$dimension]);
+            $request->setMetrics([$metric]);
+            $request->setDateRanges([$dateRange]);
+            $request->setOrderBys([$orderBy]);
+            $request->setLimit($limit);
 
             $response = $this->service->properties->runReport("properties/{$propertyId}", $request);
 
@@ -343,3 +354,4 @@ class GoogleAnalyticsService
         }
     }
 }
+

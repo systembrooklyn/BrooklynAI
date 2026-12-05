@@ -136,23 +136,29 @@ class GoogleCalendarClient
     ): GoogleCalendarEvent {
         $timeZone = config('app.timezone', 'Africa/Cairo');
 
-        $event = new GoogleCalendarEvent([
-            'summary' => $title,
-            'description' => $description,
-            'start' => new GoogleCalendarEventDateTime([
-                'dateTime' => $startDateTime,
-                'timeZone' => $timeZone,
-            ]),
-            'end' => new GoogleCalendarEventDateTime([
-                'dateTime' => $endDateTime,
-                'timeZone' => $timeZone,
-            ]),
-        ]);
+        $start = new GoogleCalendarEventDateTime;
+        $start->setDateTime($startDateTime);
+        $start->setTimeZone($timeZone);
+
+        $end = new GoogleCalendarEventDateTime;
+        $end->setDateTime($endDateTime);
+        $end->setTimeZone($timeZone);
+
+        $event = new GoogleCalendarEvent;
+        $event->setSummary($title);
+        $event->setDescription($description);
+        $event->setStart($start);
+        $event->setEnd($end);
 
         if (! empty($attendees)) {
-            $event->attendees = array_map(static function ($email) {
-                return ['email' => $email];
-            }, $attendees);
+            // setAttendees() type-hints EventAttendee objects; raw
+            // ['email' => ...] arrays are not valid here.
+            $event->setAttendees(array_map(static function ($email) {
+                $attendee = new GoogleCalendarEventAttendee;
+                $attendee->setEmail(is_string($email) ? $email : $email['email']);
+
+                return $attendee;
+            }, $attendees));
         }
 
         return $event;
@@ -183,3 +189,4 @@ class GoogleCalendarClient
         $service->events->delete('primary', $eventId);
     }
 }
+

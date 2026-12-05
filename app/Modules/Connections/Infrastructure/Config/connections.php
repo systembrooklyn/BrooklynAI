@@ -28,4 +28,22 @@ return [
     */
 
     'frontend_redirect_mobile' => env('FRONTEND_CONNECTIONS_REDIRECT_MOBILE'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | SPA test console redirect target
+    |--------------------------------------------------------------------------
+    |
+    | Used when the OAuth start request carries the X-Client-Platform: spa
+    | header (the /app test console). Point it at the test console's
+    | connections page on THIS server, e.g.
+    | https://sea-turtle-app-vshwt.ondigitalocean.app/app/connections
+    | locally http://localhost:8000/app/connections. The callback
+    | appends ?status=connected / ?error=<code> exactly as on web,
+    | and the SPA connections page reports both. When unset, SPA
+    | flows fall back to the web redirect above.
+    |
+    */
+
+    'frontend_redirect_spa' => env('FRONTEND_CONNECTIONS_REDIRECT_SPA'),
 ];

@@ -3,7 +3,6 @@
 namespace App\Modules\Execution\Infrastructure\Providers;
 
 use App\Modules\Execution\Application\Services\WorkflowSnapshotBuilder;
-// use App\Modules\Execution\Console\Commands\PollGmailCommand;
 use App\Modules\Execution\Console\Commands\RecoverFailedPollExecutionsCommand;
 use App\Modules\Execution\Console\Commands\RunScheduledWorkflowsCommand;
 use App\Modules\Execution\Core\Contracts\ActionInvoker;
@@ -29,14 +28,7 @@ class ExecutionServiceProvider extends ServiceProvider
         $this->app->singleton(TriggerStrategyRegistry::class, function ($app) {
             $registry = new TriggerStrategyRegistry;
             $registry->register($app->make(ScheduleStrategy::class));
-
-            /*
-             * Phase 3: PollStrategy dispatches by integration_key.
-             * Currently supports google.drive only. Gmail polling is
-             * intentionally NOT delegated to (Phase 1 send-only).
-             */
             $registry->register($app->make(PollStrategy::class));
-
             return $registry;
         });
     }
@@ -44,6 +36,7 @@ class ExecutionServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadMigrationsFrom(__DIR__ . '/../Database/Migrations');
+        $this->loadMigrationsFrom(__DIR__ . '/../../../Integrations/Infrastructure/Database/Migrations');
         $this->loadTranslationsFrom(__DIR__ . '/../../Lang', 'execution');
 
         if ($this->app->runningInConsole()) {

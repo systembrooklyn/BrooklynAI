@@ -106,6 +106,37 @@ class PickerPlatformSeparationTest extends TestCase
         $response->assertViewIs('integrations::picker.hosted');
     }
 
+    public function test_hosted_page_accepts_spa_session_with_app_origin(): void
+    {
+        config(['app.url' => 'https://console.example.test']);
+        config(['app.frontend_url' => 'https://website.example.test']);
+
+        $user = User::factory()->create();
+        $state = $this->createSession($user, 'spa');
+
+        $response = $this->get("/picker/hosted?state={$state}");
+
+        $response->assertOk();
+        $response->assertViewIs('integrations::picker.hosted');
+        // SPA sessions reply to this server's own origin, never the
+        // website origin.
+        $response->assertViewHas('expectedOrigin', 'https://console.example.test');
+    }
+
+    public function test_hosted_page_web_session_keeps_frontend_origin(): void
+    {
+        config(['app.url' => 'https://console.example.test']);
+        config(['app.frontend_url' => 'https://website.example.test']);
+
+        $user = User::factory()->create();
+        $state = $this->createSession($user, 'web');
+
+        $response = $this->get("/picker/hosted?state={$state}");
+
+        $response->assertOk();
+        $response->assertViewHas('expectedOrigin', 'https://website.example.test');
+    }
+
     public function test_hosted_web_page_rejects_mobile_session(): void
     {
         $user = User::factory()->create();
@@ -125,6 +156,28 @@ class PickerPlatformSeparationTest extends TestCase
         config(['app.url' => self::VALID_ORIGIN]);
         $user = User::factory()->create();
         $state = $this->createSession($user, 'web');
+
+        $this->mockDriveSuccess();
+        $this->mockValidCredentials();
+
+        $response = $this->from('127.0.0.1')->postJson('/api/picker/complete', [
+            'state'   => $state,
+            'file_id' => 'file_123',
+        ], $this->webCompleteHeaders());
+
+        $response->assertOk();
+        $response->assertJson(['status' => 'ok']);
+
+        $session = PickerSessionModel::where('nonce_hash', hash('sha256', $state))->first();
+        $this->assertNotNull($session->consumed_at);
+        $this->assertDatabaseCount('picker_tickets', 1);
+    }
+
+    public function test_complete_accepts_spa_session(): void
+    {
+        config(['app.url' => self::VALID_ORIGIN]);
+        $user = User::factory()->create();
+        $state = $this->createSession($user, 'spa');
 
         $this->mockDriveSuccess();
         $this->mockValidCredentials();
@@ -183,6 +236,44 @@ class PickerPlatformSeparationTest extends TestCase
         $this->assertDatabaseCount('picker_mobile_returns', 1);
     }
 
+    public function test_mobile_callback_verifies_file_with_drive_connection_credentials(): void
+    {
+        $user = User::factory()->create();
+        $state = $this->createSession($user, 'mobile');
+
+        $connection = \App\Modules\Connections\Infrastructure\Eloquent\ConnectionModel::create([
+            'user_id' => $user->id,
+            'provider' => 'google',
+            'external_account_id' => 'picker-mobile-'.uniqid(),
+            'access_token' => 'access',
+            'refresh_token' => 'refresh',
+            'email' => $user->email,
+            'scopes' => ['https://www.googleapis.com/auth/drive.file'],
+            'status' => 'active',
+        ]);
+
+        $this->mockMobileOAuthSuccess();
+        $this->mockDriveSuccess();
+        // Regression: the callback must resolve the drive.file
+        // connection's credentials. Resolving with null reads the
+        // legacy login token (no Drive scope) and every picked file
+        // fails verification as file_not_accessible.
+        $this->mock(GoogleCredentialsResolver::class, function ($mock) use ($user, $connection) {
+            $mock->shouldReceive('resolve')
+                ->with($user->id, $connection->id)
+                ->andReturn(new ResolvedGoogleCredentials('access', 'refresh', new DateTimeImmutable('+1 hour')));
+        });
+
+        $response = $this->get("/api/picker/mobile/callback?state={$state}&code=123&picked_file_ids=file_123");
+
+        $response->assertRedirect();
+        $this->assertDatabaseCount('picker_tickets', 1);
+
+        $return = \App\Modules\Integrations\Infrastructure\Eloquent\PickerMobileReturnModel::query()->latest('id')->first();
+        $this->assertNotNull($return);
+        $this->assertSame(\App\Modules\Integrations\Core\Entities\PickerMobileReturn::STATUS_SUCCESS, $return->status);
+    }
+
     public function test_mobile_callback_rejects_web_session(): void
     {
         $user = User::factory()->create();
@@ -195,6 +286,22 @@ class PickerPlatformSeparationTest extends TestCase
 
         $session = PickerSessionModel::where('nonce_hash', hash('sha256', $state))->first();
         $this->assertNull($session->consumed_at, 'Web session must not be consumed by mobile callback.');
+        $this->assertDatabaseCount('picker_tickets', 0);
+        $this->assertDatabaseCount('picker_mobile_returns', 0);
+    }
+
+    public function test_mobile_callback_rejects_spa_session(): void
+    {
+        $user = User::factory()->create();
+        $state = $this->createSession($user, 'spa');
+
+        $response = $this->get("/api/picker/mobile/callback?state={$state}&code=123&picked_file_ids=file_123");
+
+        $response->assertStatus(410);
+        $response->assertViewIs('integrations::picker.error');
+
+        $session = PickerSessionModel::where('nonce_hash', hash('sha256', $state))->first();
+        $this->assertNull($session->consumed_at, 'SPA session must not be consumed by mobile callback.');
         $this->assertDatabaseCount('picker_tickets', 0);
         $this->assertDatabaseCount('picker_mobile_returns', 0);
     }
@@ -315,3 +422,4 @@ class PickerPlatformSeparationTest extends TestCase
         $response->assertViewIs('integrations::picker.error');
     }
 }
+

@@ -356,6 +356,9 @@ final class CapturingGmailEmailSender extends GmailEmailSender
         string $to,
         string $subject,
         string $htmlBody,
+        array $cc = [],
+        array $bcc = [],
+        bool $isHtml = true,
     ): ?string {
         $this->lastHtmlBody = $htmlBody;
         $this->lastFromEmail = $fromEmail;

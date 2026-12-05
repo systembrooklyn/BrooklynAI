@@ -79,6 +79,14 @@ final class PickerException extends RuntimeException
         );
     }
 
+    public static function invalidResourceType(string $resourceType): self
+    {
+        return new self(
+            sprintf('Unsupported picker resource type "%s".', $resourceType),
+            'picker_invalid_resource_type',
+        );
+    }
+
     /**
      * Raised when a session exists, is unconsumed, and is unexpired, but its
      * platform does not match the consumer's expected platform. The message
@@ -115,3 +123,4 @@ final class PickerException extends RuntimeException
         );
     }
 }
+

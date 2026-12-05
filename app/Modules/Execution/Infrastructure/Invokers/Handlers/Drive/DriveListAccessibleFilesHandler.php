@@ -22,6 +22,11 @@ final class DriveListAccessibleFilesHandler implements ActionHandler
         $pageSize = is_numeric($pageSize) ? (int) $pageSize : 100;
         $pageSize = max(1, min($pageSize, 1000));
 
+        // Optional pagination token from a previous response
+        // (next_page_token). Absent/empty means the first page.
+        $pageToken = $resolvedConfig['page_token'] ?? null;
+        $pageToken = is_string($pageToken) && $pageToken !== '' ? $pageToken : null;
+
         $query = ["trashed=false"];
         if (is_string($folderId) && $folderId !== '') {
             $query[] = "'".str_replace("'", "\\'", $folderId)."' in parents";
@@ -29,6 +34,8 @@ final class DriveListAccessibleFilesHandler implements ActionHandler
 
         $creds = $this->credentials->resolve($userId, $connectionId);
 
-        return $this->drive->listFiles($creds, $query, $pageSize);
+        // GoogleDriveClient::listFiles already returns next_page_token.
+        return $this->drive->listFiles($creds, $query, $pageSize, $pageToken);
     }
 }
+

@@ -27,6 +27,7 @@ use App\Modules\Integrations\Http\Controllers\ListDocumentsController;
 use App\Modules\Integrations\Http\Controllers\ListGmailLabelsController;
 use App\Modules\Integrations\Http\Controllers\ListPropertiesController;
 use App\Modules\Integrations\Http\Controllers\ListSpreadsheetsController;
+use App\Modules\Automation\Http\Controllers\PickerWorkflowController;
 use App\Modules\Integrations\Http\Controllers\PickerApiController;
 use App\Modules\Integrations\Http\Controllers\PickerHostedController;
 use App\Modules\Integrations\Http\Controllers\PickerMobileCallbackController;
@@ -94,6 +95,13 @@ Route::middleware('auth:sanctum')->prefix('api')->group(function () {
         ->middleware('throttle:picker-start');
     Route::post('/picker/redeem', [PickerApiController::class, 'redeem'])
         ->middleware('throttle:picker-redeem');
+
+    // Attach a redeemed Picker selection to a workflow trigger/step:
+    // persists the stable Google resource ID in the node's config.
+    // Same throttle as picker-start; the controller lives in Automation
+    // because it writes workflow config (see PickerWorkflowController).
+    Route::post('/picker/attach', [PickerWorkflowController::class, 'attach'])
+        ->middleware('throttle:picker-start');
 });
 
 

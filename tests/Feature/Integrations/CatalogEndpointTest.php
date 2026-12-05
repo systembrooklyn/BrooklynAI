@@ -152,17 +152,26 @@ class CatalogEndpointTest extends TestCase
         $this->assertArrayNotHasKey('fields', $action);
         $this->assertArrayNotHasKey('required_scopes', $action);
 
-        $this->assertSame(['to', 'subject', 'body'], array_keys($action['config']));
+        $this->assertSame(['to', 'cc', 'bcc', 'subject', 'body', 'is_html'], array_keys($action['config']));
 
         $this->assertSame('To', $action['config']['to']['label']);
         $this->assertSame('email', $action['config']['to']['type']);
         $this->assertTrue($action['config']['to']['required']);
+
+        $this->assertSame('string', $action['config']['cc']['type']);
+        $this->assertFalse($action['config']['cc']['required']);
+
+        $this->assertSame('string', $action['config']['bcc']['type']);
+        $this->assertFalse($action['config']['bcc']['required']);
 
         $this->assertSame('string', $action['config']['subject']['type']);
         $this->assertTrue($action['config']['subject']['required']);
 
         $this->assertSame('text', $action['config']['body']['type']);
         $this->assertTrue($action['config']['body']['required']);
+
+        $this->assertSame('boolean', $action['config']['is_html']['type']);
+        $this->assertFalse($action['config']['is_html']['required']);
     }
 
     public function test_non_gmail_actions_expose_empty_config_object(): void
@@ -208,3 +217,4 @@ class CatalogEndpointTest extends TestCase
         $this->assertSame($first, $second);
     }
 }
+

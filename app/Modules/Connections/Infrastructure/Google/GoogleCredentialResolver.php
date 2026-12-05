@@ -9,6 +9,7 @@ use App\Modules\Connections\Core\Exceptions\ConnectionNotFoundException;
 use App\Modules\Connections\Core\Exceptions\GoogleCredentialsUnavailableException;
 use App\Modules\Connections\Core\Repositories\ConnectionRepository;
 use App\Modules\Connections\Core\ValueObjects\ConnectionCredentials;
+use App\Modules\Connections\Core\ValueObjects\ConnectionStatus;
 use App\Modules\Connections\Core\ValueObjects\ResolvedGoogleCredentials;
 use DateTimeImmutable;
 use DateTimeInterface;
@@ -18,17 +19,37 @@ use Throwable;
 
 class GoogleCredentialResolver implements GoogleCredentialsResolver
 {
+    /**
+     * Credentials resolved during this request/job, keyed by
+     * "userId:connectionId". A workflow execution resolves the same
+     * connection once per step handler; memoizing avoids repeating
+     * the same connection query (and token decryption) per step.
+     * Safe because this resolver is bound as a scoped service:
+     * Laravel discards scoped instances between requests and queue
+     * jobs, so a memo can never leak across users or survive a
+     * reconnect. A refresh updates the memo with the new token.
+     *
+     * @var array<string, ResolvedGoogleCredentials>
+     */
+    private array $resolved = [];
+
     public function __construct(
         private readonly ConnectionRepository $connections,
     ) {}
 
     public function resolve(int $userId, ?int $connectionId = null): ResolvedGoogleCredentials
     {
-        if ($connectionId === null) {
-            return $this->resolveFromLegacyUser($userId);
+        $key = $userId.':'.($connectionId ?? 0);
+
+        if (isset($this->resolved[$key])) {
+            return $this->resolved[$key];
         }
 
-        return $this->resolveFromConnection($userId, $connectionId);
+        $credentials = $connectionId === null
+            ? $this->resolveFromLegacyUser($userId)
+            : $this->resolveFromConnection($userId, $connectionId);
+
+        return $this->resolved[$key] = $credentials;
     }
 
     private function resolveFromLegacyUser(int $userId): ResolvedGoogleCredentials
@@ -99,10 +120,54 @@ class GoogleCredentialResolver implements GoogleCredentialsResolver
         }
 
         if ($refreshToken === null) {
+            Log::warning('Google token refresh skipped: connection has no refresh token', [
+                'user_id' => $userId,
+                'connection_id' => $connectionId,
+            ]);
+
             throw GoogleCredentialsUnavailableException::refreshFailed($userId, $connectionId);
         }
 
-        $newToken = $this->exchangeRefreshToken($refreshToken, $userId, $connectionId);
+        try {
+            $newToken = $this->exchangeRefreshToken($refreshToken, $userId, $connectionId);
+        } catch (GoogleCredentialsUnavailableException $e) {
+            // Google said invalid_grant: the refresh token is revoked or
+            // expired. Persist that fact so GET /api/connections lists
+            // the connection as needs_reauth instead of forever active —
+            // the stored status is the frontend's revocation signal.
+            // The original exception still propagates: the caller must
+            // treat this use as failed and send the user to reconnect.
+            if ($e->errorCode() === GoogleCredentialsUnavailableException::ERROR_REAUTH_REQUIRED
+                && $connection->status !== ConnectionStatus::NeedsReauth
+            ) {
+                // Bookkeeping only: a failure to persist the status
+                // must not mask the original reauth error.
+                try {
+                    $this->connections->save(new Connection(
+                        id: $connection->id,
+                        userId: $connection->userId,
+                        provider: $connection->provider,
+                        externalAccountId: $connection->externalAccountId,
+                        email: $connection->email,
+                        displayName: $connection->displayName,
+                        credentials: $connection->credentials,
+                        scopes: $connection->scopes,
+                        status: ConnectionStatus::NeedsReauth,
+                        createdAt: $connection->createdAt,
+                        updatedAt: new DateTimeImmutable,
+                    ));
+                } catch (Throwable $saveError) {
+                    Log::warning('Could not persist needs_reauth status for connection', [
+                        'user_id' => $userId,
+                        'connection_id' => $connectionId,
+                        'error' => $saveError->getMessage(),
+                    ]);
+                }
+            }
+
+            throw $e;
+        }
+
         $newExpiresAt = $this->expiresAtFromTokenResponse($newToken);
 
         $updated = new Connection(
@@ -118,7 +183,11 @@ class GoogleCredentialResolver implements GoogleCredentialsResolver
                 expiresAt: $newExpiresAt,
             ),
             scopes: $connection->scopes,
-            status: $connection->status,
+            // A refresh that succeeds proves the connection works again:
+            // clear a previously recorded needs_reauth/error status.
+            status: $connection->status === ConnectionStatus::Active
+                ? $connection->status
+                : ConnectionStatus::Active,
             createdAt: $connection->createdAt,
             updatedAt: new DateTimeImmutable,
         );
@@ -142,7 +211,9 @@ class GoogleCredentialResolver implements GoogleCredentialsResolver
             return false;
         }
 
-        return $expiresAt <= new DateTimeImmutable;
+        // Refresh slightly before expiry so a token cannot expire
+        // in the middle of a Google API call.
+        return $expiresAt <= (new DateTimeImmutable)->modify('+60 seconds');
     }
 
     /**
@@ -180,7 +251,7 @@ class GoogleCredentialResolver implements GoogleCredentialsResolver
             throw GoogleCredentialsUnavailableException::reauthRequired($userId, $connectionId);
         }
 
-        if ($oauthError === 'invalid_client') {
+        if ($oauthError === 'invalid_client' || $oauthError === 'unauthorized_client') {
             // Client ID / secret mismatch. Server configuration issue, not a user issue.
             Log::error('Google OAuth client configuration is invalid', [
                 'user_id' => $userId,
@@ -194,6 +265,10 @@ class GoogleCredentialResolver implements GoogleCredentialsResolver
             Log::error('Google token refresh returned no access_token', [
                 'user_id' => $userId,
                 'connection_id' => $connectionId,
+                'oauth_error' => $oauthError,
+                'oauth_error_description' => is_array($response) && is_string($response['error_description'] ?? null)
+                    ? $response['error_description']
+                    : null,
             ]);
 
             throw GoogleCredentialsUnavailableException::refreshFailed($userId, $connectionId);

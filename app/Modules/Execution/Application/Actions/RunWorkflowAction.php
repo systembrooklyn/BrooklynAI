@@ -50,8 +50,10 @@ final class RunWorkflowAction
         // Manual execution is a deliberate user action.
         // Draft workflows are still being configured and must be testable
         // from the UI (see "Try flow now").
-        // Paused workflows are explicitly stopped by the user.
-        if ($workflow->status->isPaused()) {
+        // Paused workflows are explicitly stopped by the user, so normal
+        // manual runs refuse them; test runs (allowPaused) may still
+        // execute because testing activates nothing.
+        if ($workflow->status->isPaused() && ! $input->allowPaused) {
             throw WorkflowNotExecutableException::forWorkflow(
                 (int) $workflow->id,
                 $workflow->status->value,

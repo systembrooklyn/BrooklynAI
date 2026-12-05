@@ -1,2642 +1,2023 @@
-# 06 ŌĆö Mobile API Contract
+# BrooklynAi — Mobile App Implementation Guide
 
-Status: read-only contract derived from the currently implemented API.
+This file tells you exactly what to build.
+Follow the steps in order.
+Copy the request blocks exactly as written.
+Do not invent fields. Do not invent endpoints.
 
-Version: 1.1.3
-Last updated: after adding the `google.gmail.send_attachment_links_email` action and the trigger–action compatibility rule.
-
-This document is written for the mobile developer. It describes only behavior that exists in the backend today. Anything not present in the code is explicitly marked NOT IMPLEMENTED or DEFERRED.
-
----
-
-## 0. Base facts
-
-- Backend: Laravel 12 API-only, Sanctum bearer authentication.
-- All endpoints under `/api/*` return JSON.
-- Protected endpoints require `Authorization: Bearer <token>` and `Accept: application/json`.
-- Envelope convention (most endpoints):
-    - Success: `{ "message": "...", "data": <object|array> }`
-    - Some endpoints return only `{ "message": "..." }`.
-    - Validation errors: `{ "message": "...", "errors": { <field>: [<string>] } }` with HTTP 422.
-- The base URL depends on deployment (local: `http://127.0.0.1:8000`, production: the deployed host).
+> **Status box — read once:** The APIs are built and checked against the backend code. A sample test run passed on 2026-12-01. The final live test is still pending (planned Saturday). If a response on staging looks different from this file, stop and ask the backend team. Do not guess.
 
 ---
 
-## 1. Authentication
+## 0. Read this first — 10 rules
 
-### 1.1 Production authentication ŌĆö Google OAuth (legacy path)
+**Rule 1 — Base URL.**
+Every URL in this file starts with `{BASE_URL}`.
+`{BASE_URL}` means the server address, for example `https://staging.example.com`.
+Ask the backend team for the real value. Do not hardcode a guess.
 
-Currently, the only production login in the codebase is the Google OAuth flow implemented in `App\Http\Controllers\Api\GoogleAuthController`.
+**Rule 2 — Send these headers on every request.**
 
-Flow:
+Copy-paste block (requests with a body):
 
-1. Mobile opens `GET /api/auth/google/redirect` in a browser / web view.
-    - No auth required.
-    - Returns HTTP 302 to Google's OAuth consent screen.
-2. The user consents.
-3. Google redirects to `GET /api/auth/google/callback?code=...`.
-    - No auth required.
-    - Backend exchanges the code with Google, **resolves the user by `email` ŌĆö the callback only updates an existing `users` row and does NOT create new users**, issues a Sanctum token via `createToken(...)`, and redirects the browser to:
-        - `https://www.aibrooklyn.net?token=<sanctum-token>` on success
-        - `https://www.aibrooklyn.net?token=null` when the user does not exist or has no bot access
-        - `/account-deleted.html` when the user is soft-deleted
-4. Mobile must intercept the final redirect and extract the token from the `token` query parameter.
-
-> Note: the callback does NOT create users. Creation code is present but commented out. Users whose email is not already in the `users` table receive `token=null`.
-
-There is also a legacy variant `GET /api/auth/google/redirect-google` that adds the full historical Google scope set (Gmail send, Calendar, Sheets, Drive, Analytics, Docs). The callback behavior is identical. Prefer `/api/auth/google/redirect` for new work.
-
-### 1.2 Authenticated user endpoint
-
-```
-GET /api/user
-Authorization: Bearer <token>
-```
-
-Response (HTTP 200):
-
-```json
-{
-    "message": "User Retrieved successfully",
-    "data": {
-        "id": 123,
-        "name": "Jane",
-        "avatar": "https://...",
-        "email": "jane@example.com",
-        "has_bot_access": true,
-        "access_expiry": "2026-12-31"
-    }
-}
-```
-
-Unauthenticated ŌĆÆ HTTP 401.
-
-The `message` value localizes when the request carries `Accept-Language: ar` ŌĆö see ┬º12.
-
-### 1.3 Logout
-
-```
-POST /api/logout
-Authorization: Bearer <token>
-```
-
-Behavior: revokes every Sanctum token owned by the authenticated user via `$request->user()->tokens()->delete()`.
-
-Response (HTTP 200):
-
-```json
-{ "message": "Successfully logged out." }
-```
-
-The `message` value localizes when the request carries `Accept-Language: ar` ŌĆö see ┬º12.
-
-### 1.4 Account deactivation
-
-```
-POST /api/account/deactivate
-Authorization: Bearer <token>
-Body (optional): { "reason": "..." }
-```
-
-Behavior: soft-deletes the user, revokes all Sanctum tokens. If `reason` is provided, it is stored on the user before soft delete and logged.
-
-Response (HTTP 200):
-
-```json
-{ "message": "Your account has been deactivated successfully." }
-```
-
-The `message` value localizes when the request carries `Accept-Language: ar` ŌĆö see ┬º12.
-
-### 1.5 Test / dev-only login ŌĆö NOT for production
-
-```
-POST /api/test/login
-Body: { "email": "...", "password": "<master password>" }
-```
-
-This endpoint:
-
-- Validates the body.
-- Compares `password` against `env('masterpassword')`.
-- Looks up the user by `email`.
-- Returns a Sanctum token for that user.
-
-Response (HTTP 200):
-
-```json
-{
-    "token": "<sanctum-token>",
-    "user": {
-        "id": 123,
-        "name": "Jane",
-        "email": "jane@example.com",
-        "avatar": "https://...",
-        "google_id": "..."
-    },
-    "message": "This is for TESTING ONLY "
-}
-```
-
-**Important:**
-
-- `token` is at the **top level of the response**, not under `data`. Mobile clients using this endpoint must read `response.token`, not `response.data.token`.
-- This envelope does NOT follow the standard `{ message, data }` convention used by the rest of the API.
-- This endpoint is **development / integration-testing only**.
-- It must **not** be used as the production authentication path.
-- It bypasses normal identity verification: it does not check the user's own password.
-
-**Production safety warning.** This endpoint must be disabled in production.
-Its current route registration is not environment-gated. Until it is gated
-(planned for Phase 9 Security Hardening), the deployment must ensure the route
-is unreachable in production by any means available (server-level blocking,
-reverse-proxy deny rule, or network restriction). Leaving it reachable in
-production is a full authentication bypass for any user whose email is known
-to the caller.
-
-Ownership note: anyone who knows the master password and the target email can obtain a token for that user. It exists only for local development. Do not build the mobile production authentication flow on it.
-
-### 1.6 How the mobile client obtains a token
-
-Three paths exist today:
-
-**Production path A ŌĆö Google OAuth** (see ┬º1.1):
-
-1. Mobile opens `/api/auth/google/redirect` in a browser / web view.
-2. The user authenticates with Google.
-3. The backend redirects to the configured frontend URL with `?token=<sanctum-token>`.
-4. Mobile extracts the token from the query parameter.
-
-**Production path B ŌĆö Email/password login** (see ┬º1.7):
-
-1. Mobile calls `POST /api/login` with `{ email, password }`.
-2. The backend returns `{ message, data: { token, user } }`.
-3. Mobile stores `data.token` and uses it the same way as a Google OAuth token.
-
-**Development / integration-testing path ŌĆö `/api/test/login`** (see ┬º1.5):
-
-1. Mobile calls `POST /api/test/login` with an existing user's email and the shared master password.
-2. The backend returns `token` at the top level of the JSON body.
-3. Mobile stores the token and uses it the same way as a production token.
-
-All three paths result in the same kind of Sanctum bearer token, and the mobile client uses it identically afterward:
-
-```
-Authorization: Bearer <token>
-```
-
-**What does NOT exist today:**
-
-- Email verification flow.
-- Refresh-token mechanism.
-- Per-device token revocation.
-
-Do not attempt to implement these in the mobile client; they are not available server-side.
-
-### 1.7 Email/password login (production)
-
-```
-POST /api/login
-Body: {
-  "email": "user@example.com",
-  "password": "secret"
-}
-```
-
-Public ŌĆö no auth required.
-
-Success (HTTP 200):
-
-```json
-{
-    "message": "Login successful.",
-    "data": {
-        "token": "<sanctum-token>",
-        "user": {
-            "id": 123,
-            "name": "Jane",
-            "email": "jane@example.com",
-            "avatar": "https://...",
-            "has_bot_access": true,
-            "access_expiry": "2026-12-31"
-        }
-    }
-}
-```
-
-- `data.token` is the Sanctum bearer token. Use it as `Authorization: Bearer <token>` on subsequent requests.
-- `data.user` follows the same field shape used by `GET /api/user` (┬º1.2).
-- The `message` value localizes when the request carries `Accept-Language: ar` ŌĆö see ┬º12.
-
-Invalid credentials (HTTP 401):
-
-```json
-{ "message": "Invalid credentials." }
-```
-
-The same generic 401 is returned for every credential failure:
-
-- Email does not exist.
-- Password is wrong.
-- User is soft-deleted.
-- User has no usable password.
-
-The response never reveals which case occurred. Mobile must show a single generic "invalid credentials" message to the user.
-
-Validation failure (HTTP 422):
-
-```json
-{
-    "message": "The given data was invalid.",
-    "errors": {
-        "email": ["The email field is required."],
-        "password": ["The password field is required."]
-    }
-}
-```
-
-- `email` ŌĆö required, string, valid email format.
-- `password` ŌĆö required, string.
-
-**Notes:**
-
-- Login does not require `has_bot_access` to be true. Authentication and product access are separate concerns.
-- Login does not modify `has_bot_access` or `access_expiry`.
-- Login does not create users. Users must be provisioned first (via the existing business flow that calls `POST /api/register`, or via the Google flow for existing users).
-- Login does not touch Google fields.
-- Login does not normalize email casing.
-- **Login rate limiting is NOT yet active.** A rate-limited `LoginController` (5 attempts per email+IP per minute; returns HTTP 429 with a `Retry-After` header on exceed; counter cleared on success) was proposed during the pre-production review. It is not applied. Until it is, mobile should not assume throttling behavior ŌĆö the endpoint accepts unlimited attempts today. Planned for Phase 9 Security Hardening.
-
-**Operator master password (migration phase).** During the current migration away
-from `/api/test/login`, `POST /api/login` also accepts a master password configured
-on the server. When the supplied `password` equals the configured master password,
-the user identified by `email` is authenticated without verifying their own password.
-The master password is never returned in any response, error, or log. This path
-exists only to allow already-provisioned users who do not yet have a usable password
-to authenticate, and it is disabled when the server-side value is empty or unset.
-
-This does not change the response envelope, the HTTP status codes, or the failure body:
-all credential failures still return `401 { "message": "Invalid credentials." }`.
-
-### 1.8 Registration (existing provisioning flow)
-
-```
-POST /api/register
-Body: {
-  "name": "Jane",
-  "email": "jane@example.com",
-  "password": "min6chars",
-  "st_num": null,
-  "access_expiry": "2027-01-01"
-}
-```
-
-- Public (no auth).
-- Creates a user if the email is new (HTTP 201), updates `access_expiry` and `has_bot_access` if the email exists (HTTP 200).
-- **Does not return a Sanctum token.**
-- `has_bot_access` is set based on `today() < access_expiry`.
-- This endpoint is used by an existing external provisioning flow (Google Apps Script). It is not a public signup form.
-- Response `message` localizes when the request carries `Accept-Language: ar` ŌĆö see ┬º12.
-
-### 1.9 Password reset (forgot password)
-
-Two public endpoints support password reset via email OTP. See ┬º13 for the full contract.
-
-```
-POST /api/password/forgot    ŌĆö request a reset code
-POST /api/password/reset     ŌĆö verify the code and set a new password
-```
-
-Both are public. Both return generic responses to prevent email enumeration. See ┬º13.
-
----
-
-## 2. User ownership and isolation (verified)
-
-Every user-owned resource is scoped to the authenticated user. The table below is the result of tracing the actual repository and action code.
-
-| Resource                                           | Isolation mechanism                                                                                 | Status |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------ |
-| Connections list                                   | `ConnectionRepository::listForUser($userId)`                                                        | SAFE   |
-| Connection fetch/delete                            | `ConnectionRepository::findForUser($userId, $connectionId)`                                         | SAFE   |
-| Connection use in trigger                          | `ConnectionRepository::findForUser($userId, $connectionId)` inside `UpsertWorkflowTriggerAction`    | SAFE   |
-| Connection use in step                             | Same, inside `AddWorkflowStepAction` / `UpdateWorkflowStepAction`                                   | SAFE   |
-| Workflow read/update/delete/restore/activate/pause | `WorkflowRepository::findForUser($userId, $workflowId)`                                             | SAFE   |
-| Workflow list                                      | `WorkflowRepository::listForUser($userId)`                                                          | SAFE   |
-| Trigger read/write                                 | Reached only after the parent workflow passes `findForUser`                                         | SAFE   |
-| Step read/write                                    | Same                                                                                                | SAFE   |
-| Execution read                                     | `ExecutionRepository::findForUser($userId, $executionId)`                                           | SAFE   |
-| Execution list                                     | `ExecutionRepository::listForWorkflow($workflowId, $limit)` after the workflow passes `findForUser` | SAFE   |
-| Manual execution                                   | `RunWorkflowAction` first calls `WorkflowRepository::findForUser`                                   | SAFE   |
-
-Expected HTTP status when the resource exists but belongs to another user: **404** (not 403), consistent with the project's "do not reveal existence" convention.
-
-### 2.1 Cross-user isolation tests (mobile / QA matrix)
-
-| Scenario                                                                | Expected result                                                            | Current status |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
-| User A lists connections                                                | Sees only own connections                                                  | SAFE           |
-| User A requests User B connection_id via `DELETE /api/connections/{id}` | 404                                                                        | SAFE           |
-| User A creates workflow using User B `connection_id` on trigger         | 404 `connection_not_found_or_not_owned` (on activation) or 404 (on upsert) | SAFE           |
-| User A creates workflow using User B `connection_id` on step            | Same                                                                       | SAFE           |
-| User A lists workflows                                                  | Sees only own workflows                                                    | SAFE           |
-| User A requests User B workflow via `GET /api/workflows/{id}`           | 404                                                                        | SAFE           |
-| User A updates / deletes / activates / pauses User B workflow           | 404                                                                        | SAFE           |
-| User A lists executions of User B workflow                              | 404                                                                        | SAFE           |
-| User A requests User B execution via `GET /api/executions/{id}`         | 404                                                                        | SAFE           |
-
-All of the above are exercised by existing tests: `WorkflowOwnershipTest`, `WorkflowTriggerHttpTest::test_upsert_rejects_non_owned_connection`, `WorkflowStepHttpTest::test_*_returns_404_for_other_users_workflow`, `RunWorkflowOwnershipTest`, `ShowExecutionTest::test_show_execution_returns_404_for_other_users_execution`, `DisconnectConnectionTest::test_disconnect_cannot_delete_other_users_connection`.
-
----
-
-## 3. Connections API
-
-### 3.1 List connections
-
-```
-GET /api/connections
-Authorization: Bearer <token>
-```
-
-Response (HTTP 200):
-
-```json
-{
-    "message": "Connections retrieved successfully",
-    "data": [
-        {
-            "id": 12,
-            "provider": "google",
-            "external_account_id": "1021...",
-            "email": "user@example.com",
-            "display_name": "User Name",
-            "scopes": [
-                "openid",
-                "email",
-                "profile",
-                "https://www.googleapis.com/auth/gmail.readonly",
-                "https://www.googleapis.com/auth/gmail.send"
-            ],
-            "status": "active",
-            "created_at": "2026-09-25T08:00:00+00:00",
-            "updated_at": "2026-09-25T08:00:00+00:00"
-        }
-    ]
-}
-```
-
-Fields never exposed: `access_token`, `refresh_token`, `last_error_message`, `client_secret`, database-internal values.
-
-`status` enum: `active`, `error`, `needs_reauth`, `revoked`.
-
-### 3.2 Start Google OAuth for a connection
-
-```
-POST /api/connections/google/start
-Authorization: Bearer <token>
-Body (optional): { "capability": "gmail" }
-```
-
-- `capability` must be a value recognized by the backend's capability registry. Currently `gmail` and `drive` are supported.
-- Unknown capability ŌĆÆ HTTP 422 with a validation error on `capability`.
-- Any `scopes` field in the request body is **ignored**. The client cannot request arbitrary OAuth scopes.
-
-Response (HTTP 200):
-
-```json
-{ "redirect_url": "https://accounts.google.com/o/oauth2/v2/auth?..." }
-```
-
-Mobile opens `redirect_url` in the browser / web view. Google redirects back to the backend callback.
-
-### 3.3 Google OAuth callback
-
-```
-GET /api/connections/google/callback?code=...&state=...
-```
-
-- No auth required.
-- The backend consumes the state, exchanges the code, persists a `Connection` row (upserted by `user_id` + `provider` + `external_account_id`), then redirects to the configured frontend URL with either `?status=connected` or `?error=<code>`.
-
-Error codes that can appear in the `error` query parameter: `oauth_state_invalid`, `oauth_state_expired`, `oauth_state_replayed`, `oauth_code_exchange_failed`, `oauth_scope_invalid`, `oauth_account_fetch_failed`, `oauth_connection_failed`.
-
-Mobile must watch the redirect and then re-fetch `GET /api/connections` to read the persisted connection.
-
-### 3.4 Delete connection
-
-```
-DELETE /api/connections/{connection}
-Authorization: Bearer <token>
-```
-
-Response (HTTP 200): `{ "message": "Connection disconnected successfully" }`.
-Deleting a connection you do not own: HTTP 404 `{ "message": "Connection not found" }`.
-
-### 3.5 Gmail capability scopes requested at consent time
-
-For `capability=gmail`, the backend requests the five Gmail scopes declared by `CapabilityScopeMap`:
-
-- `openid`
-- `email`
-- `profile`
-- `https://www.googleapis.com/auth/gmail.readonly`
-- `https://www.googleapis.com/auth/gmail.send`
-- `https://www.googleapis.com/auth/gmail.compose`
-- `https://www.googleapis.com/auth/gmail.modify`
-- `https://www.googleapis.com/auth/gmail.labels`
-
-For `capability=drive`, the backend requests:
-
-- `openid`
-- `email`
-- `profile`
-- `https://www.googleapis.com/auth/drive.file`
-
-When the same Google account authorizes an additional capability later, the existing connection row is updated in place. The `scopes` array accumulates the union of all previously granted scopes and the newly granted ones. No second connection row is created. This is verified against real Google OAuth (Batch 1).
-
-**Reconnect required for the attachment trigger.** The new Gmail attachment trigger (`new_email_received_with_attachment`) requires the Drive scope on the same connection. Users who connected Google before this feature must reconnect with `capability: "drive"` so the connection accumulates `https://www.googleapis.com/auth/drive.file`.
-
-Connections that continue to use only `send_email`, `reply_to_email`, and `new_email_received` do not need to reconnect.
-
-The authoritative per-action/per-trigger scope is declared on `ActionDefinition::requiredScopes` / `TriggerDefinition::requiredScopes` and enforced server-side at activation time. Mobile does not send scopes.
-
----
-
-## 4. Catalog / Discovery API
-
-### 4.1 Endpoint
-
-```
-GET /api/catalog
-Authorization: Bearer <token>
-```
-
-Response envelope:
-
-```json
-{
-    "message": "Catalog retrieved successfully",
-    "data": {
-        "integrations": [
-            /* ... */
-        ]
-    }
-}
-```
-
-### 4.2 Integration object
-
-```json
-{
-    "integration_key": "google.gmail",
-    "provider_key": "google",
-    "name": "Gmail",
-    "description": "Send, receive, and manage emails through Google Gmail.",
-    "category": "email",
-    "auth": { "type": "oauth2" },
-    "triggers": [
-        /* ... */
-    ],
-    "actions": [
-        /* ... */
-    ]
-}
-```
-
-**Canonical key rule.** The `integration_key` value is used **verbatim** as the `integration_key` field in Workflow API requests. No translation is required on the mobile side.
-
-**`auth.provider_key` is NOT exposed.** The provider is available at the top level as `provider_key`. Mobile should use `provider_key` to construct the connection URL: `POST /api/connections/{provider_key}/start`.
-
-### 4.3 Trigger object
-
-```json
-{
-    "trigger_key": "new_email_received",
-    "label": "New Email Received",
-    "description": "Trigger when a new email is received.",
-    "strategy": "poll",
-    "capability": "gmail",
-    "config": {
-        "label_id": {
-            "label": "Label",
-            "type": "select",
-            "required": false,
-            "options_source": {
-                "operation_id": "gmail.labels",
-                "params": { "connection_id": "{{connection_id}}" }
-            }
-        },
-        "from": {
-            "label": "From",
-            "type": "string",
-            "required": false,
-            "description": "Only trigger for emails whose sender matches this filter. Uses Gmail search syntax (for example user@example.com)."
-        },
-        "subject": {
-            "label": "Subject",
-            "type": "string",
-            "required": false,
-            "description": "Only trigger for emails whose subject matches this filter. Multi-word values are matched as a phrase."
-        },
-        "has_attachment": {
-            "label": "Has Attachment",
-            "type": "boolean",
-            "required": false,
-            "description": "Only trigger for emails that carry an attachment."
-        },
-        "query": {
-            "label": "Advanced Query",
-            "type": "string",
-            "required": false,
-            "description": "Optional raw Gmail search query, for example \"is:unread larger:5M\". Advanced users only."
-        }
-    }
-}
-```
-
-**Canonical key rule.** `trigger_key` is used verbatim as the `trigger_key` field in `PUT /api/workflows/{id}/trigger`.
-
-**`config` map.** Each key inside `config` is the exact field key Mobile must send inside the `config` object of the Workflow API request. No translation, no renaming.
-
-**`capability` is nullable.** The example above shows a Gmail trigger, which declares `capability: "gmail"`. Integrations that do not declare a capability (e.g. Calendar, Sheets, Docs, Analytics) will return `"capability": null`. Do not type `capability` as non-nullable on the mobile side.
-
-**`required_scopes` is not exposed.** Scope validation happens server-side at activation time. Mobile does not send scopes.
-
-**Gmail trigger filters.** `new_email_received` supports the following optional
-filters. Only `label_id` is resolved dynamically via the `gmail.labels`
-operation. `from`, `subject`, `has_attachment`, and `query` are plain inputs:
-
-- `label_id` ŌĆö optional Gmail label ID. Sent to Gmail as a separate
-  `labelIds` parameter, not as part of the search query.
-- `from` ŌĆö optional sender filter. Composed by the backend into Gmail's
-  native `q` syntax as `from:<value>`.
-- `subject` ŌĆö optional subject filter. Composed as `subject:<value>`; values
-  containing whitespace are automatically double-quoted so the phrase is
-  matched as a whole.
-- `has_attachment` ŌĆö optional boolean. When `true`, the backend appends
-  `has:attachment` to the search query.
-- `query` ŌĆö optional raw Gmail search query appended last. Advanced users
-  only; the mobile UI should not surface this without a clear warning.
-
-These filters only affect which messages the trigger considers. They do not
-change the trigger payload shape or the execution model.
-
-**Catalog labels localize.** Every `label` and `description` value inside the
-catalog response is resolved server-side based on the request `Accept-Language`
-header ŌĆö see ┬º12. The identifiers and the JSON shape do not change.
-
-### 4.4 Action object
-
-```json
-{
-    "action_key": "send_email",
-    "label": "Send Email",
-    "description": "Send a new email message.",
-    "capability": "gmail",
-    "config": {
-        "to": { "label": "To", "type": "email", "required": true },
-        "subject": { "label": "Subject", "type": "string", "required": true },
-        "body": { "label": "Body", "type": "text", "required": true }
-    }
-}
-```
-
-**Canonical key rule.** `action_key` is used verbatim as the `action_key` field in `POST /api/workflows/{id}/steps` and `PUT /api/workflows/{id}/steps/{position}`.
-
-**`config` map.** Same rule as triggers: each key inside `config` is the exact field key Mobile must send in the Workflow API request `config` object.
-
-**Actions with no configuration** return `"config": {}` (empty object). Mobile must not assume any fields exist.
-
-**Important ŌĆö the catalog does not currently expose action output schemas.**
-
-The catalog describes **inputs only**. It does not declare, per action, which keys the action returns. This matters for multi-step workflows where a later step references an earlier step's output (see ┬º5.17). The verified output keys for all Gmail actions are documented in ┬º5.9 of this contract. For Calendar / Sheets / Docs / Analytics actions, output schemas are **not yet formally documented** and must not be assumed ŌĆö those actions currently have no runtime handlers and cannot be executed as workflow steps at all.
-
-### 4.5 Field object (inside `config` map)
-
-```json
-{
-    "label": "To",
-    "type": "email",
-    "required": true
-}
-```
-
-Optional keys (only present when defined): `description`, `default`, `options`, `options_source`.
-
-**Field type values and mobile UI mapping:**
-
-| `type`    | UI control             |
-| --------- | ---------------------- |
-| `email`   | Email input            |
-| `string`  | Single-line text input |
-| `text`    | Multi-line textarea    |
-| `boolean` | Toggle / checkbox      |
-| `integer` | Numeric input          |
-| `select`  | Dropdown / picker      |
-
-**Static `options`** shape (mutually exclusive with `options_source`):
-
-```json
-"options": [
-  { "value": "INBOX", "label": "Inbox" },
-  { "value": "SENT", "label": "Sent" }
-]
-```
-
-**Dynamic `options_source`** shape (mutually exclusive with `options`):
-
-```json
-"options_source": {
-  "operation_id": "gmail.labels",
-  "params": { "connection_id": "{{connection_id}}" }
-}
-```
-
-### 4.6 Currently catalog-defined integrations
-
-- `google.gmail` ŌĆö 11 actions, 2 triggers.
-    - Actions: `send_email`, `reply_to_email`, `create_draft`, `mark_as_read`,
-      `mark_as_unread`, `archive`, `trash`, `add_label`, `remove_label`,
-      `create_label`, `send_attachment_links_email`.
-    - Triggers: `new_email_received`, `new_email_received_with_attachment`.
-- `google.calendar` ŌĆö 5 actions.
-- `google.sheets` ŌĆö 9 actions.
-- `google.docs` ŌĆö 7 actions.
-- `google.analytics` ŌĆö 5 actions.
-- `google.drive` ŌĆö no actions, no triggers.
-
-### 4.7 Currently executable at runtime vs. catalog-only
-
-The backend currently has runtime handlers for:
-
-- **Triggers:**
-    - `google.gmail.new_email_received` ŌĆö driven by `GmailPollStrategy`.
-    - `google.gmail.new_email_received_with_attachment` ŌĆö driven by the same `GmailPollStrategy`, with an attachment-aware code path.
-- **All eleven Gmail actions**, each with a dedicated handler in the Execution module:
-    - `google.gmail.send_email`
-    - `google.gmail.reply_to_email`
-    - `google.gmail.create_draft`
-    - `google.gmail.mark_as_read`
-    - `google.gmail.mark_as_unread`
-    - `google.gmail.archive`
-    - `google.gmail.trash`
-    - `google.gmail.add_label`
-    - `google.gmail.remove_label`
-    - `google.gmail.create_label`
-    - `google.gmail.send_attachment_links_email`
-
-Every other catalog entry (Calendar, Sheets, Docs, Analytics) is
-**catalog-defined but not currently executable as a workflow trigger/step** at
-runtime. The workflow API will still accept them (validation only checks
-catalog membership), but execution will fail because no handler exists for
-them.
-
-Field metadata is authoritative for every Gmail action and trigger that
-currently has a runtime handler. For Calendar / Sheets / Docs / Analytics
-actions, `config` is an empty object `{}` and no field metadata is published.
-
-**Gmail attachment trigger ŌĆö scope requirement.** The
-`new_email_received_with_attachment` trigger requires the Google connection
-to hold `https://www.googleapis.com/auth/drive.file` in addition to the
-Gmail scopes. Workflow activation fails with `409 missing_scopes` and the
-missing scope URI in `context.missing_scopes` if the Drive scope is absent.
-At runtime, if the Drive scope is missing, the polling strategy returns
-`drive_connection_required` and does not advance the cursor ŌĆö the next
-tick retries once the scope is restored. See ┬º5.20 for the full contract.
-
-**Trigger–action compatibility.** An action may be restricted to a specific
-trigger on the server side. The restriction is declared on the action, not
-on the trigger. When a workflow pairs a restricted action with a trigger
-that is not in the action's allowed list, the workflow API rejects the
-operation with HTTP 409:
-
-```json
-{
-  "message": "<localized>",
-  "error": "incompatible_trigger",
-  "context": {
-    "location": "step",
-    "action_key": "google.gmail.send_attachment_links_email",
-    "trigger_key": "google.gmail.new_email_received",
-    "allowed_trigger_keys": ["google.gmail.new_email_received_with_attachment"]
-  }
-}
-```
-
-The rejection is enforced at every workflow mutation boundary (step add,
-step update, trigger upsert) and at activation. Mobile should surface the
-`message` and use the `context` to guide the user. The list of allowed
-trigger keys is not exposed in the catalog response.
-
-The only restricted action in the current catalog is
-`google.gmail.send_attachment_links_email` (see ┬º5.21). All other actions
-are unrestricted and remain usable with any trigger.
-
-**Reconnect requirement reminder.** The newer Gmail actions and the
-attachment trigger require scopes that were not requested on older
-Google connections. See ┬º3.5. Mobile should proactively detect this by
-re-fetching `GET /api/connections` after the Gmail integration was
-updated, and prompt the user to reconnect their Google account if the
-connection's `scopes` array is missing the required scope for the action
-or trigger the user wants to configure.
-
-### 4.8 Dynamic configuration options
-
-When a field declares `options_source`, Mobile resolves it as follows:
-
-1. Read `options_source.operation_id`.
-2. Look up the operation in the published Swagger spec (e.g. `gmail.labels` ŌĆÆ `GET /api/gmail/labels`).
-3. Substitute any `params` placeholders. The placeholder `{{connection_id}}` is replaced with the currently selected connection ID.
-4. Call the endpoint using the standard authentication (`Authorization: Bearer <token>`).
-5. Use the returned array as the option list. The mapping is:
-    - `value` ŌĆÉ the item's `id` field
-    - `label` ŌĆÉ the item's `name` field
-
-No hardcoded endpoint per integration. No mapping table. The `operation_id` is the canonical Swagger identifier already published in the API contract.
-
----
-
-## 5. Workflow creation flow (mobile)
-
-### 5.0 End-to-end summary
-
-```text
-Login (Google OAuth redirect, email/password login, or /api/test/login for dev)
-ŌåÆ Sanctum token
-ŌåÆ GET /api/connections                (list user-owned connections)
-ŌåÆ GET /api/catalog                    (discover integrations, triggers, actions, config)
-ŌåÆ POST /api/workflows                 (create draft)
-ŌåÆ PUT  /api/workflows/{id}/trigger    (attach trigger)
-ŌåÆ POST /api/workflows/{id}/steps      (append step)
-ŌåÆ POST /api/workflows/{id}/activate   (validate capability and activate)
-ŌåÆ POST /api/workflows/{id}/execute    (manual run; optional)
-```
-
-### 5.1 Create workflow
-
-```
-POST /api/workflows
-Authorization: Bearer <token>
-Body: {
-  "name": "Gmail auto-reply",
-  "description": "optional"
-}
-```
-
-Response (HTTP 201):
-
-```json
-{
-    "message": "Workflow created successfully",
-    "data": {
-        "id": 42,
-        "name": "Gmail auto-reply",
-        "description": "optional",
-        "status": "draft",
-        "created_at": "...",
-        "updated_at": "...",
-        "deleted_at": null,
-        "trigger": null,
-        "steps": []
-    }
-}
-```
-
-Validation: `name` required, max 120 chars. `description` nullable, max 5000.
-
-### 5.2 Show workflow
-
-```
-GET /api/workflows/{id}
-```
-
-Returns the workflow including its trigger (if any) and steps (ordered by position).
-
-### 5.3 List workflows
-
-```
-GET /api/workflows
-GET /api/workflows?trashed=true
-```
-
-Returns only the authenticated user's workflows.
-
-### 5.4 Update workflow name/description
-
-```
-PUT /api/workflows/{id}
-Body: { "name": "...", "description": "..." }
-```
-
-### 5.5 Delete workflow (soft delete)
-
-```
-DELETE /api/workflows/{id}
-```
-
-### 5.6 Restore workflow
-
-```
-POST /api/workflows/{id}/restore
-```
-
-Restores the workflow with its trigger and steps. Does not auto-activate.
-
-### 5.7 Upsert trigger
-
-```
-PUT /api/workflows/{id}/trigger
-Authorization: Bearer <token>
-Body: {
-  "integration_key": "google.gmail",
-  "trigger_key": "new_email_received",
-  "connection_id": 12,
-  "interval_minutes": null,
-  "config": { "label_id": "INBOX" }
-}
-```
-
-Fields:
-
-- `integration_key` ŌĆö required. Must exist in catalog.
-- `trigger_key` ŌĆö required. Must be declared by that integration. For `google.gmail`, the supported values are `new_email_received` and `new_email_received_with_attachment`.
-- `connection_id` ŌĆö optional integer. If provided, must be a connection owned by the authenticated user.
-- `interval_minutes` ŌĆö optional integer 1..1440.
-- `config` ŌĆö optional object. Keys must match the trigger's catalog `config` fields. Template syntax is validated on save; runtime errors are separate.
-
-**`integration_key`, `trigger_key`, and each key inside `config` are used verbatim from the Catalog response.** No translation.
-
-**`interval_minutes` semantics:** `interval_minutes` is relevant only for `schedule`-strategy triggers (consumed by `workflows:run-scheduled`). It does **not** configure the Gmail polling frequency for `new_email_received` or `new_email_received_with_attachment`. For a Gmail poll trigger, `interval_minutes` is stored but not used by the polling runtime ŌĆö polling runs on its own schedule. Under the production scheduler architecture, Gmail polling is driven by the external 5-minute Apps Script clock via `POST /api/internal/scheduler/tick`, not by the queue scheduler.
-
-**Gmail trigger filters (current).** Both Gmail triggers accept the following optional `config` keys. All are optional; omit any that do not apply. `has_attachment` is **not** a configurable field on `new_email_received_with_attachment` ŌĆö it is implicit.
-
-- `label_id` (string, optional) ŌĆö Gmail label ID. Passed to Gmail as a separate `labelIds` parameter, not part of the search `q` string.
-- `from` (string, optional) ŌĆö sender filter. Composed into the Gmail `q` as `from:<value>`.
-- `subject` (string, optional) ŌĆö subject filter. Composed as `subject:<value>`. Values containing spaces are automatically quoted so the phrase is matched as a whole.
-- `has_attachment` (boolean, optional; only on `new_email_received`) ŌĆö when `true`, appends `has:attachment` to the `q` string.
-- `query` (string, optional) ŌĆö raw Gmail search syntax, appended last. Advanced only.
-
-For `new_email_received_with_attachment`, the strategy **always** appends `has:attachment` to the composed query. If the user's `query` field already contains `has:attachment`, the strategy does not duplicate it.
-
-**`label_id` handling (IMPORTANT):**
-
-- If the user has selected a label ŌĆÆ send `config.label_id` as a non-empty string, e.g. `{ "config": { "label_id": "INBOX" } }`.
-- If the user has NOT selected a label (i.e. "all mail") ŌĆÆ **omit `label_id` from `config` entirely**.
-- **Do NOT send `"label_id": null`.**
-- **Do NOT send `"label_id": ""`.**
-
-Reason: `GmailPollStrategy::extractLabelIds` distinguishes three cases:
-
-- Key absent ŌĆÆ no filter, polling proceeds.
-- Key present with a non-empty string ŌĆÆ filter applied.
-- Key present with `null`, empty string, or non-string ŌĆÆ the polling runtime treats it as malformed and **skips the workflow on every poll** (cursor unchanged, warning logged). It does not behave as "no filter".
-
-The same "omit when empty" rule applies to the new string filters: omitting
-`from` / `subject` / `query` means "no filter". Sending an empty string is
-treated as "no filter" by `GmailTriggerQueryComposer`, but the recommended
-pattern for Mobile is to omit the key entirely when the user has not supplied
-a value.
-
-Response (HTTP 200): the persisted trigger.
-
-Errors:
-
-- Unknown integration ŌĆÆ 422 with `errors.integration_key`.
-- Unknown trigger ŌĆÆ 422 with `errors.trigger_key`.
-- Non-owned connection ŌĆÆ 404 `{ "message": "Connection not found" }`.
-- Invalid template syntax ŌĆÆ 422 `{ "message": "Validation failed", "errors": { "config": [...] } }`.
-- Trigger/action incompatibility with an existing step ŌĆÆ 409 with `error: "incompatible_trigger"` and `context`. See ┬º4.7.
-
-There is no separate create/replace endpoint for triggers ŌĆö `PUT` is upsert.
-
-### 5.8 Delete trigger
-
-```
-DELETE /api/workflows/{id}/trigger
-```
-
-### 5.9 Add step
-
-```
-POST /api/workflows/{id}/steps
-Body: {
-  "integration_key": "google.gmail",
-  "action_key": "send_email",
-  "connection_id": 12,
-  "config": {
-    "to": "recipient@example.com",
-    "subject": "Hi",
-    "body": "<p>Hello</p>"
-  }
-}
-```
-
-- `integration_key` / `action_key` ŌĆö required, must exist in catalog.
-- `connection_id` ŌĆö optional integer, must be user-owned if provided.
-- `config` ŌĆö optional object. Keys must match the action's catalog `config` fields.
-
-Response (HTTP 201): the persisted step. Position is assigned automatically as `max(existing position) + 1`.
-
-Errors:
-
-- Same pattern as trigger upsert.
-- Trigger/action incompatibility with the workflow's current trigger ŌĆÆ 409 with `error: "incompatible_trigger"` and `context`. See ┬º4.7.
-
-**Gmail action config keys.** The Gmail actions currently expose the following
-`config` keys (see ┬º4.6 for the catalog list). Mobile must populate them
-verbatim from the catalog response, using `{{ trigger.* }}` or
-`{{ steps.N.output.* }}` templates where the value comes from a trigger payload
-or a previous step's output:
-
-- `send_email` ŌĆö `to` (email), `subject` (string), `body` (text).
-- `reply_to_email` ŌĆö `to` (email), `subject` (string), `body` (text),
-  `thread_id` (string). Typically `to = {{ trigger.from }}`,
-  `subject = "Re: {{ trigger.subject }}"`, `thread_id = {{ trigger.thread_id }}`.
-- `create_draft` ŌĆö `to` (email), `subject` (string), `body` (text).
-- `mark_as_read` ŌĆö `message_id` (string). Typically `{{ trigger.message_id }}`.
-- `mark_as_unread` ŌĆö `message_id` (string).
-- `archive` ŌĆö `message_id` (string).
-- `trash` ŌĆö `message_id` (string).
-- `add_label` ŌĆö `message_id` (string), `label_id` (select, dynamic via
-  `gmail.labels`).
-- `remove_label` ŌĆö `message_id` (string), `label_id` (select, dynamic via
-  `gmail.labels`).
-- `create_label` ŌĆö `name` (string).
-- `send_attachment_links_email` ŌĆö `to` (email), `subject` (string),
-  `intro_text` (text, optional), `attachments` (string, required, with
-  `default: "{{ trigger.attachments }}"`). Typically `to = {{ trigger.from }}`.
-  Mobile should submit the field's declared `default` verbatim; the server
-  resolves it to the raw attachments array at execution time. This action is
-  restricted to `new_email_received_with_attachment` and is rejected with
-  HTTP 409 `error: "incompatible_trigger"` if paired with
-  `new_email_received`. See ┬º5.21.
-
-**Gmail action output keys (VERIFIED against a real Gmail account).**
-
-Each Gmail action returns a **safe, whitelisted output** ŌĆö never the raw
-provider response. The keys below are the ones the backend actually returns
-today. They are the only keys that may be referenced from a later step via
-`{{ steps.N.output.<key> }}`.
-
-| Action           | Output keys                                                      | Example                                                                                      |
-| ---------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `send_email`     | `sent` (boolean), `message_id` (string)                          | `{ "sent": true, "message_id": "1a101cf1b7ca9c08" }`                                         |
-| `reply_to_email` | `sent` (boolean), `message_id` (string)                          | `{ "sent": true, "message_id": "1a1021a26fe357a3" }`                                         |
-| `create_draft`   | `created` (boolean), `draft_id` (string), `message_id` (string)  | `{ "created": true, "draft_id": "r-7036261660220453950", "message_id": "1a101d92dd8bdabb" }` |
-| `mark_as_read`   | `modified` (boolean), `message_id` (string)                      | `{ "modified": true, "message_id": "1a101e9eaca9df54" }`                                     |
-| `mark_as_unread` | `modified` (boolean), `message_id` (string)                      | `{ "modified": true, "message_id": "1a101e9eaca9df54" }`                                     |
-| `archive`        | `modified` (boolean), `message_id` (string)                      | `{ "modified": true, "message_id": "1a101e9eaca9df54" }`                                     |
-| `trash`          | `modified` (boolean), `message_id` (string)                      | `{ "modified": true, "message_id": "1a101e9eaca9df54" }`                                     |
-| `add_label`      | `modified` (boolean), `message_id` (string), `label_id` (string) | `{ "modified": true, "message_id": "1a101e9eaca9df54", "label_id": "Label_1" }`              |
-| `remove_label`   | `modified` (boolean), `message_id` (string), `label_id` (string) | `{ "modified": true, "message_id": "1a101e9eaca9df54", "label_id": "Label_1" }`              |
-| `create_label`   | `created` (boolean), `label_id` (string), `name` (string)        | `{ "created": true, "label_id": "Label_1", "name": "E2E-MultiLabel" }`                       |
-| `send_attachment_links_email` | `sent` (boolean), `message_id` (string)           | `{ "sent": true, "message_id": "1a101e9eaca9df54" }`                                         |
-
-**These output keys are the ONLY stable contract for inter-step references.**
-Do not assume additional keys exist. Any key not listed above is not returned
-by the backend and any reference to it will fail at runtime.
-
-**Output schemas for Calendar / Sheets / Docs / Analytics are NOT documented.**
-Those actions currently have no runtime handlers and cannot be executed as
-workflow steps at all. Do not attempt to reference their outputs. Do not
-invent output keys for them.
-
-### 5.10 Update step
-
-```
-PUT /api/workflows/{id}/steps/{position}
-Body: same shape as POST /api/workflows/{id}/steps
-```
-
-Replaces the step in place. Positions are not reindexed.
-
-Errors: same pattern as step creation, including trigger/action incompatibility.
-
-### 5.11 Delete step
-
-```
-DELETE /api/workflows/{id}/steps/{position}
-```
-
-Remaining positions are not shifted.
-
-### 5.12 Activate workflow
-
-```
-POST /api/workflows/{id}/activate
-Authorization: Bearer <token>
-```
-
-Validation order (all before the workflow status changes):
-
-1. Workflow exists and is owned by the caller.
-2. Trigger exists.
-3. Draft ŌĆÆ Active transition allowed.
-4. Trigger's integration + trigger key exist in catalog.
-5. Trigger's `capability` / `requiredScopes` are satisfied by the referenced connection.
-6. Every step's integration + action key exist in catalog.
-7. Every step's `capability` / `requiredScopes` are satisfied by its referenced connection.
-8. Every step's action is compatible with the workflow's trigger (see ┬º4.7).
-
-On success (HTTP 200): the workflow status becomes `active`.
-
-On failure (HTTP 409) the workflow remains `draft`. Structured error:
-
-```json
-{
-  "message": "<localized>",
-  "error": "<code>",
-  "context": { ... }
-}
-```
-
-Error codes:
-
-- `missing_connection`
-- `connection_not_found_or_not_owned`
-- `unsupported_capability`
-- `missing_scopes`
-- `unknown_integration`
-- `unknown_trigger`
-- `unknown_action`
-- `incompatible_trigger`
-
-`missing_scopes` context includes `missing_scopes: [<scope-uri>, ...]`.
-
-`incompatible_trigger` context includes `location`, `action_key`, `trigger_key`, and `allowed_trigger_keys`.
-
-**Gmail scope errors.** If a workflow uses one of the Gmail actions or triggers
-that requires a scope the connection does not have ŌĆö for example, using
-`create_draft` on a connection that was authorized before `gmail.compose` was
-added, or using `new_email_received_with_attachment` on a connection that
-lacks `drive.file` ŌĆö activation returns `409` with `error: "missing_scopes"`
-and the missing scope URI in `context.missing_scopes`. Mobile should surface
-this as "please reconnect your Google account with the required capability"
-and re-run the connection flow with the appropriate `capability` value
-(`gmail` or `drive`).
-
-For a simpler trigger failure (no trigger configured) the response is HTTP 409 with `{ "message": "Workflow cannot be activated without a trigger" }`.
-
-### 5.13 Pause workflow
-
-```
-POST /api/workflows/{id}/pause
-```
-
-Active ŌĆÆ Paused. Invalid transition ŌĆÆ HTTP 409 `{ "message": "Invalid workflow state transition" }`.
-
-### 5.14 Execute workflow (manual run)
-
-```
-POST /api/workflows/{id}/execute
-Authorization: Bearer <token>
-Body (optional): {
-  "trigger_payload": { ... },
-  "idempotency_key": "my-custom-key-1"
-}
-```
-
-Behavior:
-
-- Draft and Active workflows can be executed. Paused ŌĆÆ HTTP 409.
-- `idempotency_key` ŌĆö optional, max 191 chars. Keys starting with `schedule:` or `gmail:` are rejected with HTTP 422 (reserved namespaces).
-- If a running/pending execution already exists for the workflow ŌĆÆ HTTP 409.
-
-Response: HTTP 201 for a new execution, HTTP 200 for an idempotent replay. Body contains the execution plus its steps.
-
-### 5.15 List executions for a workflow
-
-```
-GET /api/workflows/{id}/executions?limit=50
-```
-
-`limit` ŌĆö optional 1..50.
-
-### 5.16 Show execution
-
-```
-GET /api/executions/{id}
-```
-
-Only the owning user can read an execution.
-
-### 5.17 Multi-step template resolution
-
-Workflow step `config` values may contain **templates** that are resolved at
-execution time against data available in the execution context. Two template
-roots are supported:
-
-**Root 1 ŌĆö `{{ trigger.* }}`**
-
-References a key from the trigger payload of the current execution. The
-trigger payload shape is defined by the trigger.
-
-For `google.gmail.new_email_received`, the trigger payload exposes the
-canonical 14-key whitelist documented in the Gmail integration:
-
-```
-message_id
-thread_id
-from
-to
-cc
-subject
-snippet
-body
-received_at
-received_at_epoch_ms
-labels
-has_attachment
-attachment_count
-attachment_ids
-```
-
-For `google.gmail.new_email_received_with_attachment`, the payload contains
-the same 14 keys **plus** a 15th key `attachments`. See ┬º5.20 for the shape
-of `attachments`.
-
-Example:
-
-```
-{{ trigger.message_id }}
-{{ trigger.from }}
-{{ trigger.thread_id }}
-{{ trigger.has_attachment }}
-{{ trigger.attachments }}
-{{ trigger.attachments.0.drive_file_id }}
-{{ trigger.attachments.0.web_view_link }}
-{{ trigger.attachments.0.filename }}
-```
-
-Note that `{{ trigger.attachments }}` resolves to the whole array when it is
-the entire value of a `config` field. This is used by the
-`send_attachment_links_email` action (see ┬º5.21).
-
-**Root 2 ŌĆö `{{ steps.N.output.* }}`**
-
-References an output key from a **previous step's** execution result.
-
-- `N` is the **1-based position** of a previous step in the same workflow.
-- `N` must refer to a step that runs **before** the step currently being
-  resolved. Referencing the current step or a future step is invalid.
-- `output` is a fixed literal segment (it is the word "output").
-- `<key>` must be one of the output keys actually returned by that previous
-  step's action. See ┬º5.9 for the verified output keys per Gmail action.
-
-Example:
-
-```
-{{ steps.1.output.label_id }}
-{{ steps.2.output.message_id }}
-{{ steps.3.output.draft_id }}
-```
-
-**Rules**
-
-1. **Position is 1-based.** The first step in a workflow is position `1`, not
-   `0`.
-2. **Position refers to workflow position, not step ID.** If a step is
-   deleted and positions have gaps (for example `1`, `3`, `4`), references use
-   those numeric positions, not renumbered indices. See ┬º5.11 ŌĆö positions are
-   not reindexed on delete.
-3. **The `<key>` segment must exist in the referenced step's output.** The
-   authoritative list of keys per action is in ┬º5.9. Referencing a key the
-   action does not return fails the step at runtime.
-4. **The referenced step must run before the current step.** Forward
-   references or self-references are invalid.
-5. **Whole-template resolution preserves the resolved value's type.** When a
-   `config` value is a whole-string template like
-   `"{{ steps.1.output.label_id }}"` and the referenced value is a string, the
-   resolved `config` value is that string ŌĆö not the string wrapped in quotes.
-   When the referenced value is a boolean, the resolved value is a boolean.
-   When the referenced value is an array, the resolved value is the raw PHP
-   array and is not stringified. Mobile does not need to coerce types.
-6. **Embedded templates resolve to strings.** If a template is mixed with
-   other text, such as `"Re: {{ trigger.subject }}"`, the resolved value is a
-   single string. If the referenced value is an array or object and the
-   template is embedded rather than whole-string, resolution fails.
-7. **Invalid, nonexistent, or future step references fail at runtime.** They
-   are not silently ignored. The step will be marked `failed` and the
-   execution status will become `failed`. The failing step records a
-   diagnostic `error_message`. Two common shapes:
-    - `Template path "trigger.<key>" cannot be resolved.` ŌĆö the key is
-      missing from the trigger payload.
-    - `Template path "steps.<N>.output.<key>" cannot be resolved.` ŌĆö the step
-      reference is missing, future, or the key is not part of the referenced
-      step's output.
-
-**Template syntax is validated on save.** `POST /api/workflows/{id}/steps` and
-`PUT /api/workflows/{id}/steps/{position}` return `422` with an error on
-`config` if a template is syntactically malformed (for example
-`{{ trigger. }}`). Semantic validation (whether the key exists) happens at
-execution time, not at save time.
-
-**A worked example of the multi-step pattern is in ┬º5.18.**
-
-### 5.18 Worked example ŌĆö multi-step workflow with inter-step references
-
-This example is the exact workflow verified end-to-end during the Gmail E2E
-Verification Pass. It is a real 7-step workflow that was run against a real
-Gmail account.
-
-**Purpose:** create a label, apply it to an incoming email, flip the read
-state twice, remove the label, then archive and trash the message. Steps 2 and
-5 reference the label ID produced by step 1.
-
-**Step order (position ŌĆÆ action):**
-
-| Position | Action           | Notes                                         |
-| -------- | ---------------- | --------------------------------------------- |
-| 1        | `create_label`   | Creates the label and returns its `label_id`. |
-| 2        | `add_label`      | Uses `{{ steps.1.output.label_id }}`.         |
-| 3        | `mark_as_unread` | Uses `{{ trigger.message_id }}`.              |
-| 4        | `mark_as_read`   | Uses `{{ trigger.message_id }}`.              |
-| 5        | `remove_label`   | Uses `{{ steps.1.output.label_id }}`.         |
-| 6        | `archive`        | Uses `{{ trigger.message_id }}`.              |
-| 7        | `trash`          | Uses `{{ trigger.message_id }}`.              |
-
-**Step 1 ŌĆö create the label**
-
-```
-POST /api/workflows/{id}/steps
+```http
+Authorization: Bearer {token}
+Accept: application/json
 Content-Type: application/json
-
-{
-  "integration_key": "google.gmail",
-  "action_key": "create_label",
-  "connection_id": 1,
-  "config": {
-    "name": "E2E-MultiLabel"
-  }
-}
 ```
 
-Runtime output:
+Copy-paste block (requests with no body, e.g. GET):
 
-```json
-{
-    "created": true,
-    "label_id": "Label_1",
-    "name": "E2E-MultiLabel"
-}
+```http
+Authorization: Bearer {token}
+Accept: application/json
 ```
 
-The key we will reference later is `label_id`.
+- `{token}` = the value of `data.token` from the Login response (Request #2).
+- Save the token in secure storage on the device after login.
+- Send the same token on every request until logout.
+- Public requests (Register, Login, Forgot password, Reset password) do NOT send the `Authorization` line. Each Request card says if it is public.
 
-**Step 2 ŌĆö apply the label, referencing step 1's output**
+**Rule 3 — The mobile header. Do not forget it.**
+Three requests also need this extra header line:
 
+```http
+X-Client-Platform: mobile
 ```
-POST /api/workflows/{id}/steps
+
+The three requests are: Connect Google (Request #19), Reconnect (Request #21), Picker start (Request #23).
+If you forget this header, the server treats the app like a website.
+The Google page then redirects to a web page, not back into the app.
+The user gets stuck in the browser. This is the number one mobile bug. Check it first.
+
+**Rule 4 — All bodies are JSON.**
+Send JSON text. Read JSON text.
+One exception only: Request #67 (Docs PDF) returns a PDF file, not JSON.
+
+**Rule 5 — IDs come from responses. Never type an ID by hand.**
+Example: `{workflow_id}` in a URL means "the `data.id` value from the Create flow response (Request #32)".
+Every placeholder in this file says where its value comes from.
+If you do not have the value, you missed an earlier step. Go back.
+
+**Rule 6 — Empty object means `{}`.**
+When a body field is an empty object, send `{}`.
+Never send `[]` instead. The server will reject it.
+
+**Rule 7 — Check the HTTP status AND the body.**
+Status `200` does not always mean success.
+Picker responses can return `200` with `"status": "failed"` in the body.
+Always read the body fields this file tells you to read.
+
+**Rule 8 — Error `401` anywhere means: token is dead.**
+Do this, in order:
+1. Delete the saved token from the device.
+2. Go to the Login screen.
+3. Show the message: "Your session expired. Please log in again."
+Do this for every `401`, on every screen. No exceptions.
+
+**Rule 9 — Error `429` means: slow down.**
+Read the `Retry-After` response header. It is a number of seconds.
+Disable the button for that many seconds.
+Show the message: "Too many attempts. Please wait and try again."
+
+**Rule 10 — Error `422` means: a field is wrong.**
+The body contains `errors`. Example: `"errors": { "email": ["The email field is required."] }`.
+Show each message under its field on the screen.
+Show the first message of each field only.
+
+Other error rules used in this file:
+
+- `404` → show: "Not found. It may have been deleted." Then reload the current list.
+- `409` with `not_implemented` → show: "This feature is not available yet." Then reload the catalog (Request #16).
+- `500` → show: "Something went wrong on the server. Please try again."
+- No internet / timeout → show: "No connection. Check your internet and tap Retry." Show a Retry button that sends the same request again.
+
+---
+
+## 1. Words used in this file
+
+| Word | Meaning (one line) |
+|---|---|
+| Token | A secret text from Login. It proves who the user is. Sent in the `Authorization` header. |
+| Connection | One linked Google account. It has an `id`, an email, and a list of capabilities. |
+| Capability | One thing a connection is allowed to do: `gmail`, `drive`, `sheets`, or `forms`. |
+| Workflow / Flow | One automation the user builds. "Flow" in the app = "workflow" in the API. Same thing. |
+| Trigger | The event that starts a flow. Example: "New Form Response". |
+| Step / Action | One job inside a flow. Example: "Send Email". "Step" and "action" mean the same node. |
+| Execution | One run of a flow. It has a status and a list of step results. |
+| Picker | Google's file-choosing page. The user picks a file, form, sheet, or folder there. |
+| Deeplink | A link like `brooklynai://...` that opens your app from the browser. |
+| Draft | Flow status: saved, not running automatically. |
+| Active | Flow status: running automatically when the trigger event happens. |
+| Paused | Flow status: saved, automatic runs are stopped. |
+| Catalog | The server's list of all apps, triggers, and actions. The app renders from it. Never hardcode it. |
+| Template | Text like `{{ trigger.output.email }}`. The server replaces it with a real value at run time. |
+| Variable | One value you can insert into a field, e.g. `trigger.output.email`. Comes from Request #42. |
+| Poll | The server checks Google every few minutes for new events. Results are not instant. |
+
+Placeholders used in URLs and bodies:
+
+| Placeholder | Where the value comes from |
+|---|---|
+| `{BASE_URL}` | Ask the backend team. |
+| `{token}` | Login response (Request #2), field `data.token`. |
+| `{workflow_id}` | Create flow response (Request #32), field `data.id`. Or the `id` of the tapped flow card. |
+| `{connection_id}` | Connections list (Request #17), field `data[].id`. |
+| `{trigger_row_id}` | Get flow response (Request #33), field `data.trigger.id`. |
+| `{position}` | Step position number, starting at 1. From Get flow response, field `data.steps[].position`. |
+| `{execution_id}` | Executions list (Request #49), field `data[].id`. Or the run response. |
+| `{ticket}` | The Picker deeplink, query value `ticket`. |
+| `{spreadsheet_id}` / `{documentId}` / `{eventId}` / `{propertyId}` | Google IDs (text, not numbers). From Picker attach (Request #26) or the direct list requests. |
+| `{leadId}` | Facebook leads response (Request #13), field `id` of a lead. |
+
+---
+
+## 2. The whole app in 12 steps
+
+**Step 1 — Log in.**
+You are on the Login screen.
+The user types email and password and taps "Login".
+You send Request #2.
+You get back a token. Save it.
+Next: go to Step 2.
+
+**Step 2 — Load the Flows list.**
+You are on the Flows screen.
+When the screen opens, send Request #31 (flows), Request #16 (catalog), and Request #17 (connections).
+You show the flow cards, the Total count, and the active count badge.
+Next: Step 3 or Step 4.
+
+**Step 3 — Connect Google.**
+The user taps "Connect your apps", then taps the Gmail row.
+You send Request #19 with `capability: "gmail"` and the mobile header.
+You open the returned `redirect_url` in the browser.
+The user approves on Google's page.
+Your app receives the deeplink `brooklynai://connections/google?status=success`.
+You send Request #17 again and show the connected account.
+Repeat with `capability: "drive"` for Drive, Sheets, and Forms.
+Next: Step 4.
+
+**Step 4 — Create a flow.**
+The user taps "+ Create new flow".
+You ask for a name. You send Request #32.
+You get back the new flow with `status: "draft"`.
+Next: open the Editor screen (Step 5).
+
+**Step 5 — Choose the trigger app.**
+You are on the Editor screen.
+The user taps the Trigger card "Choose an app".
+You show the trigger list from the catalog (Request #16). Show only triggers with `executable: true`.
+The user taps one trigger, e.g. "New Form Response".
+Next: Step 6.
+
+**Step 6 — Configure the trigger.**
+You show the trigger form. The fields come from the catalog.
+If a field has a `picker` block, show a "Select" button. Never a text box. Use the Picker recipe (Section 5.2).
+The user picks a connection from the list (Request #17). Show only connections whose `capabilities` list contains the trigger's capability.
+The user taps Save. You send Request #35.
+Next: Step 7.
+
+**Step 7 — Add an action.**
+The user taps "+ Add action".
+You show the action list from the catalog. Show only actions with `executable: true`.
+The user taps one action, e.g. "Send Email".
+You send Request #37 with an empty `config` object `{}`.
+Next: Step 8.
+
+**Step 8 — Configure the action.**
+You show the action form. Fields come from the catalog.
+For text fields, show a "Pick a value" button.
+When tapped, send Request #42 and show the variable list.
+The user taps a variable. You insert `{{ path }}` into the field text.
+The user taps Save. You send Request #38.
+Repeat Steps 7–8 for more actions.
+Next: Step 9.
+
+**Step 9 — Validate.**
+The user taps "Validate".
+You send Request #43.
+If `data.valid` is `true`, show: "This flow is ready."
+If `false`, show every error in `data.errors` as a list. The user fixes them. Then validate again.
+Next: Step 10.
+
+**Step 10 — Test.**
+The user taps "Test".
+You send Request #47 (preview). You show the preview values and warnings.
+The user taps "Run test". You send Request #48.
+You show the execution result.
+Next: Step 11.
+
+**Step 11 — Activate.**
+The user taps "Activate".
+You send Request #44.
+The flow status becomes `active`. The server now runs it automatically.
+Next: Step 12.
+
+**Step 12 — History.**
+The user taps the clock (History) icon.
+You send Request #49. You show one card per execution.
+The user taps a card. You send Request #50.
+You show the trigger data and one card per step with its result.
+Done. The journey ends here.
+
+---
+
+## 3. Screens
+
+Screens are in journey order.
+Screens with a screenshot show the real app screen.
+Screens without a screenshot say so. Build them as described in words.
+
+### Screen 1 — Login
+
+No screenshot — build as described.
+Layout: app logo at top. Email field. Password field. "Login" button (full width). Below it: "Forgot password?" link. Below it: "Create account" link.
+
+**When this screen opens:** send nothing.
+
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| Login | 1. Check email is not empty. If empty, show under the field: "Email is required." Stop. 2. Check password is not empty. If empty, show: "Password is required." Stop. 3. Send Request #2. 4. On success: save `data.token`. Save `data.user`. Go to the Flows screen. |
+| Forgot password? | Open the Forgot password screen (Screen 3). Send nothing yet. |
+| Create account | Open the Register screen (Screen 2). Send nothing yet. |
+
+**Request #2 (send this):**
+
+```http
+POST {BASE_URL}/api/login
+Accept: application/json
 Content-Type: application/json
-
-{
-  "integration_key": "google.gmail",
-  "action_key": "add_label",
-  "connection_id": 1,
-  "config": {
-    "message_id": "{{ trigger.message_id }}",
-    "label_id": "{{ steps.1.output.label_id }}"
-  }
-}
 ```
 
-At runtime, `{{ steps.1.output.label_id }}` resolves to the string
-`"Label_1"`. The step's persisted output is:
+Body (copy-paste; replace the two values with what the user typed):
+
+```json
+{ "email": "amr@example.com", "password": "secret123" }
+```
+
+**The response looks like this:**
 
 ```json
 {
-    "modified": true,
-    "message_id": "1a101e9eaca9df54",
-    "label_id": "Label_1"
-}
-```
-
-**Step 3 ŌĆö mark the message as unread**
-
-```
-{
-  "integration_key": "google.gmail",
-  "action_key": "mark_as_unread",
-  "connection_id": 1,
-  "config": {
-    "message_id": "{{ trigger.message_id }}"
+  "message": "Logged in successfully.",
+  "data": {
+    "token": "12|abc123tokenvalue",
+    "user": { "id": 20, "name": "Amr", "email": "amr@example.com", "avatar": null, "has_bot_access": true, "access_expiry": "2027-01-01" }
   }
 }
 ```
 
-**Step 4 ŌĆö mark the message as read**
+**Save these values:** `data.token` → secure storage. This is `{token}` for all later requests.
 
-```
-{
-  "integration_key": "google.gmail",
-  "action_key": "mark_as_read",
-  "connection_id": 1,
-  "config": {
-    "message_id": "{{ trigger.message_id }}"
-  }
-}
-```
+**If the request fails:**
 
-Steps 3 and 4 exercise the read-state flip on the same message. Order matters:
-step 3 runs before step 4, so the final state is "read".
+| Status | Do this |
+|---|---|
+| `401` | Show under the password field: "Wrong email or password." Do not say which one is wrong. |
+| `422` | Show `errors.email` / `errors.password` messages under their fields. |
+| `429` | Disable the Login button for `Retry-After` seconds. Show: "Too many attempts. Please wait and try again." |
+| No internet | Show: "No connection. Check your internet and tap Retry." |
 
-**Step 5 ŌĆö remove the label, referencing step 1's output again**
+Note: Do NOT add a "Login with Google" button. The backend Google login has no mobile return yet (see Request #8). Email + password only.
 
-```
-{
-  "integration_key": "google.gmail",
-  "action_key": "remove_label",
-  "connection_id": 1,
-  "config": {
-    "message_id": "{{ trigger.message_id }}",
-    "label_id": "{{ steps.1.output.label_id }}"
-  }
-}
-```
+### Screen 2 — Register
 
-Same `{{ steps.1.output.label_id }}` reference. The value is stable across
-the execution ŌĆö it is the same `label_id` that step 1 returned.
+No screenshot — build as described.
+Layout: Name field. Email field. Password field. "Create account" button. "Already have an account? Log in" link.
 
-**Step 6 ŌĆö archive the message**
+**When this screen opens:** send nothing.
 
-```
-{
-  "integration_key": "google.gmail",
-  "action_key": "archive",
-  "connection_id": 1,
-  "config": {
-    "message_id": "{{ trigger.message_id }}"
-  }
-}
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| Create account | 1. Check name, email, password are not empty. Show "This field is required." under any empty field. Stop if any is empty. 2. Check password length is at least 8 characters. If shorter, show: "Password must be at least 8 characters." Stop. 3. Send Request #1. 4. On success: the response has NO token. Immediately send Request #2 with the same email and password. Save the token. Go to the Flows screen. |
+| Log in link | Go back to the Login screen. |
+
+**Request #1 (send this):**
+
+```http
+POST {BASE_URL}/api/register
+Accept: application/json
+Content-Type: application/json
 ```
 
-**Step 7 ŌĆö move the message to trash**
+Body: `access_expiry` is required by the backend. Send a date one year from today, format `YYYY-MM-DD`. Example for today 2026-12-03: `"2027-12-03"`. Ask the backend team if they want a different rule.
 
-```
-{
-  "integration_key": "google.gmail",
-  "action_key": "trash",
-  "connection_id": 1,
-  "config": {
-    "message_id": "{{ trigger.message_id }}"
-  }
-}
+```json
+{ "name": "Amr", "email": "amr@example.com", "password": "secret123", "access_expiry": "2027-12-03" }
 ```
 
-**Full workflow after all 7 steps are added** (response from
-`GET /api/workflows/{id}`):
+**The response looks like this (status 201):**
+
+```json
+{ "message": "Registered successfully.", "data": { "id": 20, "name": "Amr", "email": "amr@example.com", "st_num": null, "access_expiry": "2027-12-03", "has_bot_access": true } }
+```
+
+**If the request fails:**
+
+| Status | Do this |
+|---|---|
+| `422` | Show each `errors` message under its field. Duplicate email also returns `422` (message under `email`). |
+| `429` | Show: "Too many attempts. Please wait and try again." |
+| No internet | Show: "No connection. Check your internet and tap Retry." |
+
+### Screen 3 — Forgot password, then Reset password
+
+No screenshot — build as described.
+Part A layout: Email field. "Send code" button.
+Part B layout (after the code is sent): Code field (6 digits). New password field. "Reset password" button.
+
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| Send code | 1. Check email is not empty. 2. Send Request #6. 3. On success: show Part B. Show message: "If this email is registered, a code was sent." (Always show this exact message, even if the email does not exist. The server hides this on purpose.) |
+| Reset password | 1. Check code and new password are not empty. 2. Check new password length is at least 6 characters. 3. Send Request #7. 4. On success: show "Password changed. Please log in." Go to the Login screen. |
+
+**Request #6 (send this):**
+
+```http
+POST {BASE_URL}/api/password/forgot
+Accept: application/json
+Content-Type: application/json
+```
+
+```json
+{ "email": "amr@example.com" }
+```
+
+**Request #7 (send this):**
+
+```http
+POST {BASE_URL}/api/password/reset
+Accept: application/json
+Content-Type: application/json
+```
+
+```json
+{ "email": "amr@example.com", "code": "123456", "password": "newsecret123" }
+```
+
+**If the requests fail:**
+
+| Status | Do this |
+|---|---|
+| `422` on Reset | Show: "This code is wrong or expired. Request a new code." |
+| `429` | Show: "Too many attempts. Please wait and try again." The code is valid 15 minutes. Max 5 tries. |
+| No internet | Show: "No connection. Check your internet and tap Retry." |
+
+
+### Screen 4 — Flows list (home screen)
+
+![Flows list, empty](mobile-ui/01-flows-list-empty.jpg)
+
+![Flows list with one draft flow](mobile-ui/03-flows-list-draft.jpg)
+
+**When this screen opens, send these three requests:**
+
+1. Request #31 — the flows list.
+2. Request #16 — the catalog. Save the whole response in memory. Later screens need it.
+3. Request #17 — the connections. Save the whole response in memory.
+
+**Request #31 (send this):**
+
+```http
+GET {BASE_URL}/api/workflows
+Authorization: Bearer {token}
+Accept: application/json
+```
+
+No body.
+
+**The response looks like this:**
 
 ```json
 {
-    "id": 5,
-    "name": "E2E Multi-Action Workflow",
-    "status": "draft",
-    "trigger": {
-        "id": 6,
-        "integration_key": "google.gmail",
-        "trigger_key": "new_email_received",
-        "connection_id": 1,
-        "strategy": "poll",
-        "config": {
-            "subject": "E2E-Multi",
-            "label_id": "INBOX"
-        },
-        "interval_minutes": null
-    },
+  "message": "Workflows retrieved successfully.",
+  "data": [
+    { "id": 12, "name": "test", "description": "test", "status": "draft", "created_at": "2026-11-29T14:00:00+00:00", "updated_at": "2026-11-29T14:05:00+00:00", "deleted_at": null }
+  ]
+}
+```
+
+**Put these values on screen:**
+
+| UI element | Value |
+|---|---|
+| "Total N" text | Count the items in `data`. N = that count. |
+| "N active" badge | Count items where `status` is `"active"`. |
+| Flow card title | `data[].name` |
+| Flow card subtitle | `data[].description` |
+| Flow card badge | `data[].status`: show "Draft", "Active", or "Paused". |
+| Empty list | If `data` is `[]`, show: "No flows yet. Tap Create new flow to start." |
+
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| "+ Create new flow" (big blue button) | Open the Create flow dialog (Screen 7). Send nothing yet. |
+| "Connect your apps" link | Open Screen 5. Send nothing new (catalog + connections are already loaded). |
+| "Deleted" pill (top-right) | Open Screen 6 (Deleted flows). |
+| Globe icon (top-right) | Change the app language. This is inside the app only. Send nothing. |
+| Play icon on a flow card | Open the Editor for that flow, then start the Test flow (Section 5.3). Do NOT run anything directly from this icon. |
+| Pencil icon on a flow card | Open the Editor for that flow (Screen 8). |
+| Trash icon on a flow card | 1. Show a confirm dialog: "Delete this flow? You can restore it later from Deleted." Buttons: "Cancel" and "Delete". 2. If the user taps Delete, send Request #40 with that card's `id`. 3. On success, send Request #31 again and redraw the list. |
+| Flow card itself (tap anywhere else) | Open the Editor for that flow (Screen 8). |
+| Pull down to refresh | Send Requests #31, #16, #17 again. Redraw everything. |
+
+**If the requests fail:**
+
+| Status | Do this |
+|---|---|
+| `401` | Rule 8: delete token, go to Login, show "Your session expired. Please log in again." |
+| `500` / no internet | Show: "Could not load your flows. Tap Retry." Retry button sends the three requests again. |
+
+### Screen 5 — Choose a program / Connect your apps
+
+![Choose a program and Connect your apps sheet](mobile-ui/02-choose-program-connect-apps.jpg)
+
+This screen has two parts: the program list behind, and the "Connect your apps" sheet in front.
+
+**When this screen opens:** send nothing new. Use the catalog (Request #16) and connections (Request #17) already loaded on Screen 4. If they are not loaded, send those two requests now.
+
+**Put these values on screen:**
+
+| UI element | Value |
+|---|---|
+| Program list rows | One row per item in catalog `data.integrations`. Row title = `name`. Row subtitle = `description`. |
+| "Connected accounts" section | One row per item in connections `data`. Row title = `email`. Under it, show one chip per value in `capabilities` (e.g. "Gmail", "Drive"). |
+| "No connected accounts" text | Show this text when connections `data` is `[]`. |
+| "Reconnect" button on an account row | Show this button only when that connection has `needs_reauth: true`. Also show red text: "Reconnect needed". |
+
+**Important — which programs to show:**
+Show a program as tappable only when its catalog item has `executable: true`.
+Today that is: Google Gmail, Google Drive, Google Sheets, Google Forms.
+Hide Google Docs and Google Calendar, or show them greyed out with the text "Coming soon".
+Hide Google Analytics the same way. Its catalog flag is wrong today; treat it as "Coming soon" until the backend team says otherwise.
+
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| Gmail row in the sheet | Start the Google connect recipe (Section 5.1) with capability `gmail`. |
+| Google Drive row in the sheet | Start the Google connect recipe (Section 5.1) with capability `drive`. This one connection also covers Sheets and Forms. |
+| A program row (e.g. Google Forms) | 1. Check connections: is there a connection whose `capabilities` contains this program's capability? 2. If NO: show message "Connect your Google account first." and open the Connect sheet. 3. If YES: go to Screen 7 (Create flow), then the Editor with this program's trigger list open. |
+| "Reconnect" button | Start the Reconnect recipe (Section 5.1, part B) with that connection's `id`. |
+| "Disconnect" (add this button on each account row) | 1. Show confirm dialog: "Disconnect this account? Flows using it will stop working." 2. If confirmed, send Request #22. 3. Send Request #17 again and redraw. |
+
+**Fix the Gmail row text.** The screenshot says "Send, receive, and manage emails". That is wrong. The backend can only SEND email. Change the text to: "Send emails through Google Gmail."
+
+**If the requests fail:**
+
+| Status | Do this |
+|---|---|
+| `401` | Rule 8 (Login screen). |
+| `422` on connect start | Show: "This app cannot be connected yet." (This means the capability value was wrong. Tell the backend team.) |
+| No internet | Show: "No connection. Check your internet and tap Retry." |
+
+### Screen 6 — Deleted flows
+
+No screenshot — build as described.
+Layout: same as the Flows list, but title "Deleted". Each card has a "Restore" button instead of play/edit/trash.
+
+**When this screen opens, send this request:**
+
+**Request #31 with the trashed flag (send this):**
+
+```http
+GET {BASE_URL}/api/workflows?trashed=true
+Authorization: Bearer {token}
+Accept: application/json
+```
+
+No body. The response shape is the same as Screen 4.
+
+**Put these values on screen:** one card per item in `data`. Card title = `name`. Card subtitle = `description`.
+If `data` is `[]`, show: "No deleted flows."
+
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| Restore | 1. Send Request #41 with that card's `id`. 2. On success, remove the card from this list. Show message: "Flow restored." |
+| Back arrow | Go back to the Flows list. Send Request #31 again there. |
+
+There is NO "delete forever" button. The backend has no permanent-delete endpoint. Do not add one.
+
+**If the requests fail:**
+
+| Status | Do this |
+|---|---|
+| `409` on Restore | Show: "This flow cannot be restored." Reload the list. |
+| `404` on Restore | Show: "Not found. It may have been deleted." Reload the list. |
+| `401` | Rule 8 (Login screen). |
+
+### Screen 7 — Create flow dialog
+
+No screenshot — build as described.
+Layout: a dialog or small screen. One text field "Flow name". One optional text field "Description". Buttons: "Cancel" and "Create".
+
+**When this screen opens:** send nothing.
+
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| Create | 1. Check name is not empty. If empty, show: "Flow name is required." Stop. 2. Check name length is 120 characters or less. 3. Send Request #32. 4. On success: save `data.id` as `{workflow_id}`. Open the Editor (Screen 8). |
+| Cancel | Close the dialog. Send nothing. |
+
+**Request #32 (send this):**
+
+```http
+POST {BASE_URL}/api/workflows
+Authorization: Bearer {token}
+Accept: application/json
+Content-Type: application/json
+```
+
+Body (`description` is optional; omit it if the user left it empty):
+
+```json
+{ "name": "T-Shirt orders", "description": "Form to Sheet and email" }
+```
+
+**The response looks like this (status 201):**
+
+```json
+{ "message": "Workflow created successfully.", "data": { "id": 12, "name": "T-Shirt orders", "description": "Form to Sheet and email", "status": "draft", "created_at": "2026-12-03T10:00:00+00:00", "updated_at": "2026-12-03T10:00:00+00:00", "deleted_at": null } }
+```
+
+**Save these values:** `data.id` → `{workflow_id}` for every Editor request.
+
+**If the request fails:**
+
+| Status | Do this |
+|---|---|
+| `422` | Show `errors.name` under the name field. |
+| `401` | Rule 8 (Login screen). |
+| No internet | Show: "No connection. Check your internet and tap Retry." |
+
+
+### Screen 8 — Workflow editor
+
+![Workflow editor](mobile-ui/04-workflow-editor.jpg)
+
+**When this screen opens, send these two requests:**
+
+1. Request #33 — the flow with its trigger and steps.
+2. Request #27 — the picked-file labels for Picker fields.
+
+**Request #33 (send this):**
+
+```http
+GET {BASE_URL}/api/workflows/{workflow_id}
+Authorization: Bearer {token}
+Accept: application/json
+```
+
+`{workflow_id}` = the `id` of the flow the user opened.
+
+**The response looks like this:**
+
+```json
+{
+  "message": "Workflow retrieved successfully.",
+  "data": {
+    "id": 12, "name": "test", "description": "test", "status": "draft",
+    "trigger": { "id": 5, "integration_key": "google.forms", "trigger_key": "new_form_response", "connection_id": 7, "strategy": "poll", "config": { "form_id": "1AbC..." }, "interval_minutes": 5 },
     "steps": [
-        {
-            "id": 7,
-            "position": 1,
-            "integration_key": "google.gmail",
-            "action_key": "create_label",
-            "connection_id": 1,
-            "config": { "name": "E2E-MultiLabel" }
-        },
-        {
-            "id": 8,
-            "position": 2,
-            "integration_key": "google.gmail",
-            "action_key": "add_label",
-            "connection_id": 1,
-            "config": {
-                "label_id": "{{ steps.1.output.label_id }}",
-                "message_id": "{{ trigger.message_id }}"
-            }
-        },
-        {
-            "id": 9,
-            "position": 3,
-            "integration_key": "google.gmail",
-            "action_key": "mark_as_unread",
-            "connection_id": 1,
-            "config": { "message_id": "{{ trigger.message_id }}" }
-        },
-        {
-            "id": 10,
-            "position": 4,
-            "integration_key": "google.gmail",
-            "action_key": "mark_as_read",
-            "connection_id": 1,
-            "config": { "message_id": "{{ trigger.message_id }}" }
-        },
-        {
-            "id": 11,
-            "position": 5,
-            "integration_key": "google.gmail",
-            "action_key": "remove_label",
-            "connection_id": 1,
-            "config": {
-                "label_id": "{{ steps.1.output.label_id }}",
-                "message_id": "{{ trigger.message_id }}"
-            }
-        },
-        {
-            "id": 12,
-            "position": 6,
-            "integration_key": "google.gmail",
-            "action_key": "archive",
-            "connection_id": 1,
-            "config": { "message_id": "{{ trigger.message_id }}" }
-        },
-        {
-            "id": 13,
-            "position": 7,
-            "integration_key": "google.gmail",
-            "action_key": "trash",
-            "connection_id": 1,
-            "config": { "message_id": "{{ trigger.message_id }}" }
-        }
+      { "id": 21, "position": 1, "integration_key": "google.gmail", "action_key": "send_email", "connection_id": 7, "config": { "to": "{{ trigger.output.email }}", "subject": "Thanks", "body": "Hi" } }
     ]
+  }
 }
 ```
 
-**Execution result** (all 7 steps, from `GET /api/executions/{id}`):
+`data.trigger` is `null` when no trigger is set yet. `data.steps` is `[]` when there are no steps yet.
+
+**Request #27 (send this):**
+
+```http
+GET {BASE_URL}/api/workflows/{workflow_id}/picker-resources
+Authorization: Bearer {token}
+Accept: application/json
+```
+
+Use its response to label Picker fields with file names. Example: a field with `"resource": { "name": "T-Shirt Sign Up" }` shows the text "T-Shirt Sign Up" on the field. If `resource` is `null`, show "Not selected yet". If `resource` contains `"error": "resource_unavailable"`, show "File unavailable".
+
+**Put these values on screen:**
+
+| UI element | Value |
+|---|---|
+| Top bar title | `data.name` |
+| Status badge (top-right) | `data.status`: "Draft", "Active", or "Paused". |
+| Trigger card | If `data.trigger` is `null`: show "+ Trigger / Choose an app". Else: show the trigger `label` from the catalog (find the catalog trigger where `trigger_key` equals `data.trigger.trigger_key`). |
+| Step cards | One card per item in `data.steps`, in `position` order. Card title = catalog action `label` for `action_key`. |
+| "+ Add action" button | Always visible under the last card. |
+
+**Buttons you must ADD to this screen (they are missing in the screenshot):**
+Add three buttons in the top bar or bottom bar: "Validate", "Activate" (or "Pause" when status is `active`), and keep "Test".
+
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| Trigger card | Open the Trigger config screen (Screen 9). |
+| "+ Add action" | 1. Show the action list from the catalog (only `executable: true`). 2. User taps an action. 3. Send Request #37 with that `integration_key` and `action_key`, `config: {}`. 4. On success, send Request #33 again. 5. Open the Step config screen (Screen 10) for the new step's `position`. |
+| A step card | Open the Step config screen (Screen 10) for that `position`. |
+| Delete icon on a step card (add this) | 1. Confirm dialog: "Delete this step?" 2. Send Request #39 with that `position`. 3. Send Request #33 again and redraw. Note: positions do not renumber. A gap is normal. Do not "fix" it. |
+| "Validate" | Send Request #43. Show the result on Screen 11. |
+| "Activate" (when status is draft or paused) | 1. First send Request #43. 2. If `data.valid` is `false`, show Screen 11 and stop. 3. If `true`, send Request #44. 4. On success, set the badge to "Active". Show: "Flow is live." |
+| "Pause" (when status is active) | Send Request #45. On success, set the badge to "Paused". Show: "Flow paused." |
+| "Test" | Start the Test flow (Section 5.3). |
+| Clock (History) icon | Open the History screen (Screen 13). |
+| Back arrow | Go to the Flows list. Send Request #31 there. |
+
+**If the requests fail:**
+
+| Status | Do this |
+|---|---|
+| `404` | Show: "Not found. It may have been deleted." Go back to the Flows list. |
+| `409` on Activate | The flow is not valid. Send Request #43 and show Screen 11 with the errors. |
+| `409` on Add action (`not_implemented`) | Show: "This feature is not available yet." Send Request #16 again (your catalog is old). Hide that action. |
+| `401` | Rule 8 (Login screen). |
+
+### Screen 9 — Trigger config
+
+No screenshot — build as described.
+Layout: top section "Choose an app": list of trigger apps from the catalog. After the user picks a trigger: a form with the trigger's fields. A "Connection" dropdown. A "Check every" interval picker with 4 choices: 5 min, 10 min, 1 hour, 1 day. A "Save trigger" button. A "Remove trigger" button (only when a trigger already exists).
+
+**When this screen opens:** send nothing new. Use the catalog and connections already loaded.
+
+**Put these values on screen:**
+
+| UI element | Value |
+|---|---|
+| Trigger app list | From catalog: for each integration, its `triggers` where `executable: true`. Row title = trigger `label`. Row subtitle = integration `name`. |
+| Form fields | From the chosen trigger's `config` object in the catalog. One field per key. Label = `label`. If the field has a `picker` block, show a "Select" button (Picker recipe, Section 5.2). Else show a text field. |
+| Connection dropdown | Connections whose `capabilities` contains the trigger's `capability`. Row text = connection `email`. If the list is empty, show: "No connected account for this app." and a "Connect" button that starts Section 5.1. |
+| Interval choices | 5 → `interval_minutes: 5`. 10 → `10`. 1 hour → `60`. 1 day → `1440`. Default selected: 5. |
+
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| A trigger row | Show that trigger's form (fields above). |
+| "Select" on a Picker field | Run the Picker recipe (Section 5.2). After attach succeeds, the field shows the file name. The field value is saved by the attach call itself. Still tap Save after, to save the rest of the form. |
+| "Save trigger" | 1. Check every required field is filled. If a required Picker field is empty, show: "Please select a file first." Stop. 2. Send Request #35. 3. On success, go back to the Editor. Send Request #33 there. |
+| "Remove trigger" | 1. Confirm dialog: "Remove this trigger?" 2. Send Request #36. 3. Go back to the Editor. Send Request #33 there. |
+
+**Request #35 (send this on Save):**
+
+```http
+PUT {BASE_URL}/api/workflows/{workflow_id}/trigger
+Authorization: Bearer {token}
+Accept: application/json
+Content-Type: application/json
+```
+
+Body example (Forms trigger). `config` keys = the catalog field keys. Picker field values = the resource `id` from the Picker attach response (Request #26):
+
+```json
+{ "integration_key": "google.forms", "trigger_key": "new_form_response", "connection_id": 7, "interval_minutes": 5, "config": { "form_id": "1AbC..." } }
+```
+
+For Drive folder triggers, `config` must contain `folder_id`. Same rule: value comes from Picker attach.
+
+**If the request fails:**
+
+| Status | Do this |
+|---|---|
+| `422` | Show each `errors` message under its field. |
+| `409` (`not_implemented`) | Show: "This feature is not available yet." Reload catalog (Request #16). |
+| `404` | Show: "Not found. It may have been deleted." Go to Flows list. |
+
+### Screen 10 — Step (action) config
+
+No screenshot — build as described.
+Layout: action title at top. A "Connection" dropdown. One field per catalog `config` key. Each text field has a "Pick a value" button under it. A "Save" button. A "Delete step" button.
+
+**When this screen opens, send this request:**
+
+**Request #42 (send this):**
+
+```http
+GET {BASE_URL}/api/workflows/{workflow_id}/variables?for_step={position}
+Authorization: Bearer {token}
+Accept: application/json
+```
+
+`{position}` = the position of the step being edited (1, 2, 3...). This returns only values from the trigger and earlier steps. Save the response. The "Pick a value" sheet uses it.
+
+**The response looks like this:**
 
 ```json
 {
-    "status": "completed",
-    "trigger_source": "poll",
+  "data": {
+    "workflow_id": 12, "for_step": 1,
+    "variables": [
+      { "path": "trigger.output.email", "label": "Email (normalized)", "type": "string", "availability": "optional", "description": "Email of the respondent." },
+      { "path": "trigger.output.name", "label": "Name (normalized)", "type": "string", "availability": "optional", "description": "Name of the respondent." },
+      { "path": "trigger.response_id", "label": "Response ID", "type": "string", "availability": "guaranteed", "description": "Unique response id." }
+    ]
+  }
+}
+```
+
+Note: this response has NO `message` field. That is normal.
+
+**Put these values on screen:**
+
+| UI element | Value |
+|---|---|
+| Field list | One field per key in the catalog action's `config`. Label = `label`. Required fields show a red `*`. |
+| Field starting value | From Get flow (Request #33): `data.steps[position-1].config[<key>]`. Show the text exactly as saved, including `{{ ... }}` templates. |
+| Connection dropdown | Connections whose `capabilities` contains the action's `capability`. Selected = the step's `connection_id`. |
+| "Pick a value" sheet rows | One row per item in variables `data.variables`. Row title = `label`. If `availability` is `"optional"`, add small text: "may be empty". |
+| Picker fields | Fields with a `picker` block show a "Select" button and the file name from Request #27. |
+
+**Field types — build each type like this:**
+
+| Catalog `type` | Build this control |
+|---|---|
+| `string` | One-line text field + "Pick a value" button. |
+| `text` | Multi-line text field + "Pick a value" button. |
+| `email` | One-line text field + "Pick a value" button. |
+| `integer` | Number field. No "Pick a value" button. |
+| `boolean` | Switch (on/off). No "Pick a value" button. |
+| `select` | Dropdown. Choices from the field's `options` list (`value` is sent, `label` is shown). |
+
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| "Pick a value" | 1. Open the variables sheet (rows above). 2. User taps a row. 3. Insert the text `{{ <path> }}` at the cursor in that field. Example: path `trigger.output.email` inserts `{{ trigger.output.email }}`. 4. Close the sheet. Send nothing yet. |
+| A variable row with `type` = `object` or `array` | Show it greyed out. Do not insert it. Under it show: "This value cannot be placed inside text." |
+| "Select" on a Picker field | Run the Picker recipe (Section 5.2) with `node_type: "action"` and `node_id` = this step's `position`. |
+| "Save" | 1. Check required fields are not empty. Show "This field is required." under empty ones. Stop if any. 2. Send Request #38. 3. On success, go back to the Editor. Send Request #33 there. |
+| "Delete step" | Confirm dialog, then Request #39, then back to Editor. |
+
+**Request #38 (send this on Save):**
+
+```http
+PUT {BASE_URL}/api/workflows/{workflow_id}/steps/{position}
+Authorization: Bearer {token}
+Accept: application/json
+Content-Type: application/json
+```
+
+Body example (Gmail Send Email step). Send ALL fields, even unchanged ones. This request replaces the whole step:
+
+```json
+{ "integration_key": "google.gmail", "action_key": "send_email", "connection_id": 7, "config": { "to": "{{ trigger.output.email }}", "subject": "Thanks for signing up", "body": "Hi {{ trigger.output.name }}, your registration is confirmed.", "is_html": false } }
+```
+
+Gmail fields: `to` (required), `subject` (required), `body` (required), `cc` (optional), `bcc` (optional), `is_html` (optional switch, default on).
+
+Warning to show the user: if `to` contains only `{{ trigger.output.email }}` and that variable is `optional`, add small text under the field: "This value may be empty. If it is empty, the email will fail."
+
+**If the request fails:**
+
+| Status | Do this |
+|---|---|
+| `422` | Show each `errors` message under its field. A template error means the `{{ ... }}` text is wrong. Show: "Check the inserted values. Use the Pick a value button." |
+| `409` (`not_implemented`) | Show: "This feature is not available yet." Reload catalog. |
+| `404` | Show: "Not found. It may have been deleted." Go to Flows list. |
+
+### Screen 11 — Validate result
+
+No screenshot — build as described. This can be a dialog or a small screen.
+Layout: title "Check result". If valid: green check + text "This flow is ready." + "Activate" button + "Close" button. If not valid: list of errors + "Close" button.
+
+**When this screen opens:** it already has the Request #43 response. Send nothing.
+
+**Put these values on screen:**
+
+| UI element | Value |
+|---|---|
+| Valid state | `data.valid` is `true`. |
+| Error rows | One row per item in `data.errors`. Row text = `message`. Small text above it: `location` translated: `"trigger"` → "Trigger", `"step:1"` → "Step 1", `"step:2"` → "Step 2", and so on. |
+
+**Error codes → exact text to show the user:**
+
+| `code` | Show this text |
+|---|---|
+| `missing_trigger` | "Choose a trigger first." |
+| `missing_required_field` | "A required field is empty: " + the server `message`. |
+| `missing_connection` | "Choose a connected account." |
+| `connection_not_found_or_not_owned` | "The chosen account is not available. Choose another account." |
+| `missing_scopes` | "This account needs more permission. Reconnect it." |
+| `unsupported_capability` | "This account cannot do this step. Choose another account." |
+| `invalid_template` | "An inserted value is wrong. Re-pick it with the Pick a value button." |
+| `not_implemented` | "This feature is not available yet." |
+| `unknown_integration` / `unknown_trigger` / `unknown_action` | "This item is no longer available. Reload and choose again." |
+| `incompatible_trigger` | "This trigger does not work with the steps. Change the trigger or the steps." |
+| Any other code | Show the server `message` text as-is. |
+
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| "Activate" (valid state only) | Send Request #44. On success close this screen, set Editor badge to "Active", show "Flow is live." |
+| "Close" | Close. Go back to the Editor. Send nothing. |
+| An error row | Go to the Editor and open the node named in `location` (Trigger screen or that Step config screen). |
+
+### Screen 12 — Test (preview, then run)
+
+No screenshot — build as described.
+Layout, part 1 (choose + preview): title "Test flow". Three radio choices: "Latest real data", "Sample data", "Custom data". A "Preview" button. Under it: preview area. A "Run test" button (disabled until preview succeeds).
+Layout, part 2 (result): after Run, show the execution result (same layout as Screen 14).
+
+**When this screen opens:** send nothing. Default radio choice: "Sample data" (safest).
+
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| "Preview" | 1. Read the selected radio: Latest → `mode: "latest"`. Sample → `mode: "sample"`. Custom → `mode: "custom"` and show a JSON text box for `payload`. 2. Send Request #47. 3. Show the preview (values below). 4. Enable "Run test". |
+| "Run test" | 1. If mode is Latest, first show a warning dialog: "Running with Latest data will really send emails and write files using the newest real response. Continue?" Buttons: "Cancel" and "Run". Only continue if the user taps Run. 2. Send Request #48. 3. Show the result (part 2). |
+| "Close" | Close. Go back to the Editor. |
+
+**Put these preview values on screen (from Request #47 response):**
+
+| UI element | Value |
+|---|---|
+| "Trigger data" box | `data.payload`, shown as readable JSON text. |
+| One box per step | `data.steps[]`: title "Step {position}". Body: `resolved_config` as readable text. |
+| Warning rows | One row per item in `data.warnings` and per-step `warnings`. Text by code: `empty_value` → "A value is empty." `unresolved_variable` → "A value could not be filled." `step_output_pending` → "This value comes from an earlier step and will fill during the run." `invalid_template` → "An inserted value is wrong." |
+| If `resolved_config` is `null` for a step | Show red text: "This step could not be prepared. Fix its fields and preview again." Disable "Run test". |
+
+**Request #47 (send this on Preview):**
+
+```http
+POST {BASE_URL}/api/workflows/{workflow_id}/test-run/preview
+Authorization: Bearer {token}
+Accept: application/json
+Content-Type: application/json
+```
+
+Body (Sample): `{ "mode": "sample" }`
+Body (Latest): `{ "mode": "latest" }`
+Body (Custom): `{ "mode": "custom", "payload": { "email": "a@b.com" } }` — `payload` is what the user typed in the JSON box. Check it is valid JSON before sending. If not valid JSON, show: "Custom data must be valid JSON." and stop.
+
+**Request #48 (send this on Run test):** same URL pattern with `/test-run`, same headers, same body as the preview.
+
+**The run response looks like this (status 201):**
+
+```json
+{ "message": "Test run completed.", "data": { "execution": { "id": 9, "status": "completed", "trigger_source": "test", "steps": [] }, "test": { "mode": "sample" } } }
+```
+
+Show the result from `data.execution` exactly like Screen 14.
+
+**If the requests fail:**
+
+| Status / code | Do this |
+|---|---|
+| `422` `test_requires_trigger` | Show: "Choose a trigger first." Go to Trigger config. |
+| `422` `test_requires_steps` | Show: "Add at least one action first." |
+| `422` `test_trigger_incomplete` | Show: "The trigger is missing a selected file." Open Trigger config. The missing field name is in `context.field`. |
+| `422` `test_data_unavailable` or `test_latest_unsupported` | Show: "No real data yet. Try Sample data." Switch the radio to Sample. |
+| `403` `credentials_unavailable` | Show: "The connected account cannot be used. Reconnect it." |
+| `409` | Show: "A run is already in progress. Wait a moment and try again." |
+
+### Screen 13 — History list
+
+![History list](mobile-ui/06-history-list.jpg)
+
+**When this screen opens, send this request:**
+
+**Request #49 (send this):**
+
+```http
+GET {BASE_URL}/api/workflows/{workflow_id}/executions?limit=50
+Authorization: Bearer {token}
+Accept: application/json
+```
+
+**The response looks like this:**
+
+```json
+{ "message": "Executions retrieved successfully.", "data": [ { "id": 9, "workflow_id": 12, "status": "completed", "trigger_source": "manual", "started_at": "2026-11-29T14:19:00+00:00", "finished_at": "2026-11-29T14:19:00+00:00", "steps": [] } ] }
+```
+
+**Put these values on screen:**
+
+| UI element | Value |
+|---|---|
+| Card title | From `trigger_source`: `manual` → "Manual". `test` → "Test". `poll` → "Automatic". `schedule` → "Scheduled". |
+| Card badge | From `status`: `completed` → "Succeeded" (green). `failed` → "Failed" (red). `running` → "Running" (blue). `pending` → "Waiting" (grey). |
+| Card date | `started_at`, formatted like "Nov 29, 2026 · 4:19 PM" in device time. |
+| Card duration | Compute: `finished_at` minus `started_at`. Show like "Duration · 5 s". If `finished_at` is `null`, show "Duration · —". |
+| Empty list | If `data` is `[]`, show: "No runs yet." |
+
+**Every button on this screen:**
+
+| Button | What happens when tapped |
+|---|---|
+| A history card | Open Screen 14 with that card's `id` as `{execution_id}`. |
+| Pull down to refresh | Send Request #49 again. |
+| Back arrow | Go back to the Editor. |
+
+Note: "Manual" here is NOT a trigger. It means the run was started by the Execute request. Do not offer "Manual" in the trigger picker.
+
+### Screen 14 — Execution detail
+
+![Execution detail](mobile-ui/05-execution-detail.jpg)
+
+**When this screen opens, send this request:**
+
+**Request #50 (send this):**
+
+```http
+GET {BASE_URL}/api/executions/{execution_id}
+Authorization: Bearer {token}
+Accept: application/json
+```
+
+**The response looks like this:**
+
+```json
+{
+  "message": "Execution retrieved successfully.",
+  "data": {
+    "id": 9, "workflow_id": 12, "status": "completed", "trigger_source": "test",
+    "trigger_payload": { "email": "a@b.com", "name": "Amr" },
+    "error_message": null,
+    "started_at": "2026-12-01T18:05:42+00:00", "finished_at": "2026-12-01T18:05:55+00:00",
     "steps": [
-        {
-            "position": 1,
-            "action_key": "create_label",
-            "status": "completed",
-            "output": {
-                "created": true,
-                "label_id": "Label_1",
-                "name": "E2E-MultiLabel"
-            }
-        },
-        {
-            "position": 2,
-            "action_key": "add_label",
-            "status": "completed",
-            "output": {
-                "modified": true,
-                "message_id": "1a101e9eaca9df54",
-                "label_id": "Label_1"
-            }
-        },
-        {
-            "position": 3,
-            "action_key": "mark_as_unread",
-            "status": "completed",
-            "output": {
-                "modified": true,
-                "message_id": "1a101e9eaca9df54"
-            }
-        },
-        {
-            "position": 4,
-            "action_key": "mark_as_read",
-            "status": "completed",
-            "output": {
-                "modified": true,
-                "message_id": "1a101e9eaca9df54"
-            }
-        },
-        {
-            "position": 5,
-            "action_key": "remove_label",
-            "status": "completed",
-            "output": {
-                "modified": true,
-                "message_id": "1a101e9eaca9df54",
-                "label_id": "Label_1"
-            }
-        },
-        {
-            "position": 6,
-            "action_key": "archive",
-            "status": "completed",
-            "output": {
-                "modified": true,
-                "message_id": "1a101e9eaca9df54"
-            }
-        },
-        {
-            "position": 7,
-            "action_key": "trash",
-            "status": "completed",
-            "output": {
-                "modified": true,
-                "message_id": "1a101e9eaca9df54"
-            }
-        }
+      { "id": 31, "position": 1, "status": "completed", "input": { "to": "a@b.com" }, "output": { "sent": true, "message_id": "1a232c8a17adfb56" }, "error_message": null }
     ]
-}
-```
-
-**What this example demonstrates for mobile:**
-
-- A workflow can have many steps.
-- Later steps can reference earlier steps' outputs by position and key.
-- The referenced output key (`label_id`) is stable and its value is
-  identical across steps 2 and 5.
-- The resolved value type is preserved ŌĆö step 1's `label_id` is a string, and
-  step 2's resolved `label_id` is also a string.
-- Mobile does not need any special coordination for these references. It
-  constructs the `config` object with the literal template string
-  `"{{ steps.1.output.label_id }}"`, submits it via the normal step
-  endpoint, and the backend handles resolution at execution time.
-
-**How mobile should build this in the UI:**
-
-1. When the user adds step 1 (`create_label`), mobile can look up the action's
-   output keys in the table in ┬º5.9. The user does not configure any output ŌĆö
-   outputs are produced by the backend at runtime.
-2. When the user adds step 2, and selects an action whose `config` has a
-   `label_id` field, mobile can offer the user a dropdown of "referenceable
-   values" composed from:
-    - The trigger's payload keys (from the trigger definition in the catalog).
-    - The output keys of every earlier step in the same workflow (from the
-      table in ┬º5.9).
-3. When the user picks "Label from step 1", mobile writes the literal string
-   `"{{ steps.1.output.label_id }}"` into the step's `config.label_id`.
-
-The backend has no per-workflow opt-in or registration for these references ŌĆö
-they are simply strings inside `config`, resolved at runtime.
-
-### 5.19 Additional worked example ŌĆö the hero test
-
-The hero test verified end-to-end during the Gmail E2E Verification Pass:
-
-```
-Trigger: new_email_received  (filter: subject contains "E2E-Hero", label INBOX)
-Step 1:  mark_as_read    with message_id = {{ trigger.message_id }}
-Step 2:  reply_to_email  with to         = {{ trigger.from }},
-                          subject    = "Re: {{ trigger.subject }}",
-                          body       = "<p>Thanks for reaching out...</p>",
-                          thread_id  = {{ trigger.thread_id }}
-```
-
-Result on real Gmail:
-
-- The incoming message was marked read.
-- A reply landed in the **same conversation thread** as the incoming message.
-- Both steps returned `completed`.
-
-This example demonstrates the mix of `{{ trigger.* }}` references (four
-distinct ones in step 2) and a simple single-action step 1.
-
-### 5.20 Gmail attachment trigger
-
-The `new_email_received_with_attachment` trigger extends the
-`new_email_received` trigger to materialize the incoming message's
-attachments into the user's Google Drive before the workflow executes.
-
-#### What it does
-
-- Uses the same Gmail polling mechanism as `new_email_received`. There is
-  exactly one polling strategy; the trigger key selects the code path inside
-  it.
-- Always filters the Gmail query by `has:attachment`, so only messages that
-  actually carry an attachment reach the workflow. If the user's `query`
-  config already contains `has:attachment`, the strategy does not duplicate
-  it.
-- For every message that matches, downloads each attachment through the
-  Gmail API, uploads it to the user's own Google Drive via the `drive.file`
-  scope, and adds an `attachments` array to the trigger payload.
-- The uploaded file is owned by the user's own Google account. No public
-  permissions are set. No service-account ownership is involved.
-- Attachment download and upload run synchronously inside the scheduler
-  tick, before `RunWorkflowAction::execute()` is invoked.
-
-#### Activation requirement
-
-- The workflow's Google connection must hold both
-  `https://www.googleapis.com/auth/gmail.readonly` and
-  `https://www.googleapis.com/auth/drive.file`.
-- If the Drive scope is missing, `POST /api/workflows/{id}/activate` returns
-  HTTP 409:
-
-  ```json
-  {
-      "message": "<localized>",
-      "error": "missing_scopes",
-      "context": {
-          "location": "trigger",
-          "missing_scopes": ["https://www.googleapis.com/auth/drive.file"]
-      }
-  }
-  ```
-
-- To fix this, the user must reconnect Google with `capability: "drive"`.
-  See ┬º3.5 for the reconnect semantics.
-- Reconnecting Google with the Drive capability **does not** create a second
-  connection row. The existing connection's `scopes` array is extended.
-
-#### Runtime behavior when the Drive scope is missing
-
-- If the workflow is active but the connection no longer carries
-  `drive.file` (e.g. the user revoked the scope, or the token was
-  reissued without it), the polling strategy skips the workflow with
-  reason `drive_connection_required` and **does not advance the polling
-  cursor**. The next tick will retry once the scope is restored.
-- This is a runtime skip, not an execution. No `Execution` row is created
-  for the skipped tick.
-- Mobile is not notified of the skip via the API. If the user wants to see
-  whether a workflow is currently failing due to a missing scope, they
-  should inspect the connection's `scopes` array from
-  `GET /api/connections`.
-
-#### Trigger payload shape
-
-The payload is identical to `new_email_received`'s 14-key payload, plus a
-15th key `attachments`:
-
-```json
-{
-    "message_id": "...",
-    "thread_id": "...",
-    "from": "...",
-    "to": ["..."],
-    "cc": ["..."],
-    "subject": "...",
-    "snippet": "...",
-    "body": "...",
-    "received_at": "2026-10-05T12:00:00+00:00",
-    "received_at_epoch_ms": 1759500000000,
-    "labels": ["INBOX"],
-    "has_attachment": true,
-    "attachment_count": 1,
-    "attachment_ids": ["ANGjdJ..."],
-    "attachments": [
-        {
-            "gmail_attachment_id": "ANGjdJ...",
-            "drive_file_id": "1AbC...",
-            "web_view_link": "https://drive.google.com/file/d/1AbC.../view",
-            "filename": "invoice.pdf",
-            "mime_type": "application/pdf",
-            "size": 123456
-        }
-    ]
-}
-```
-
-**`attachment_ids` vs `attachments[].drive_file_id`:** these are unrelated.
-`attachment_ids` is the pre-existing Gmail part ID array ŌĆö internal to the
-Gmail API. `attachments[].drive_file_id` is the Drive file identifier
-produced by the materialization step. Downstream actions consume
-`attachments[].drive_file_id` (or, for read-only display, the additive
-`web_view_link`).
-
-**`attachments` is always an array, and it is always non-empty in the payloads this trigger produces.** The enriched fetch action skips any message that does not carry at least one attachment, and the `has:attachment` fragment in the Gmail query prevents non-attachment messages from being fetched in the first place. So this key is present on every payload from `new_email_received_with_attachment` and contains at least one entry.
-
-#### Attachment object fields
-
-| Field                 | Type            | Notes |
-| --------------------- | --------------- | ----- |
-| `gmail_attachment_id` | string          | Gmail-side part ID. Provider-specific traceability. Not the primary reference for downstream actions. |
-| `drive_file_id`       | string \| null  | The Drive file identifier. **This is the canonical downstream reference.** `null` when the attachment failed to materialize. |
-| `web_view_link`       | string \| null  | Google Drive web link for the uploaded file. **Additive field.** `null` when the attachment failed to materialize, or when Drive did not return a link. Possessing the link does not grant access; existing Drive permissions still apply. |
-| `filename`            | string          | Original filename from Gmail. |
-| `mime_type`           | string          | MIME type from Gmail. Defaults to `application/octet-stream` if Gmail did not return one. |
-| `size`                | integer \| null | Byte size. On success, this is the actual decoded byte size. On failure, it is the reported size from Gmail when available, or `null`. |
-| `error`               | string          | **Present only on failed attachments.** One of `gmail_download_failed` or `drive_upload_failed`. Stable machine-readable code. |
-
-#### Partial-failure policy
-
-Each attachment is processed independently. If one attachment fails to
-download or upload, the others still proceed. The failing entry retains
-`drive_file_id: null` and `web_view_link: null`, and gains a stable `error`
-code:
-
-- `gmail_download_failed` ŌĆö the Gmail API could not return the bytes.
-- `drive_upload_failed` ŌĆö the Drive API could not create the file.
-
-The workflow still executes with the partial result set. Downstream actions
-can branch on `drive_file_id != null` to handle successes only.
-
-If **all** attachments fail, the workflow still executes with every
-attachment entry carrying `drive_file_id: null` and an `error`. The
-workflow's own step logic determines whether that is acceptable.
-
-#### Payload size
-
-The materialized `attachments` array contains only metadata (file IDs,
-filenames, MIME types, sizes, links). Attachment bytes are never included in
-the trigger payload. The Drive file remains the single source of truth for
-the binary content. There are no artificial attachment count or size limits ŌĆö
-Gmail's own limits remain authoritative.
-
-### 5.21 Gmail send attachment links email action
-
-The `send_attachment_links_email` action sends one HTML email containing a
-clickable Google Drive link for each attachment that the
-`new_email_received_with_attachment` trigger has already materialized.
-
-#### Restriction
-
-This action is **only** compatible with the
-`new_email_received_with_attachment` trigger. Pairing it with
-`new_email_received` is rejected server-side at every write path (step add,
-step update, trigger upsert) and at activation:
-
-```json
-{
-  "message": "<localized>",
-  "error": "incompatible_trigger",
-  "context": {
-    "location": "step",
-    "action_key": "google.gmail.send_attachment_links_email",
-    "trigger_key": "google.gmail.new_email_received",
-    "allowed_trigger_keys": ["google.gmail.new_email_received_with_attachment"]
   }
 }
 ```
 
-Mobile should not need to filter the action out of a UI list on its own ŌĆö
-the server rejects the pairing with a clear error. Mobile may still hide the
-action when the current trigger is `new_email_received` as a UX courtesy,
-but this is not required for correctness.
+**Put these values on screen:**
 
-`new_email_received_with_attachment` remains fully usable with every other
-action, including `send_email`.
+| UI element | Value |
+|---|---|
+| Title | Same `trigger_source` label as Screen 13. |
+| Status badge | Same `status` mapping as Screen 13. |
+| Started row | `data.started_at` formatted. |
+| Finished row | `data.finished_at` formatted. If `null`, show "—". |
+| Duration row | `finished_at` minus `started_at`, computed on device. |
+| Error box (only if `data.error_message` is not null) | Red box. Text = `data.error_message`. |
+| Trigger card | Title "Trigger". Body: if `data.trigger_payload` is `null` or `{}`, show "No data". Else show each key and value as rows. |
+| Step cards | One expandable card per item in `data.steps`, in `position` order. Title: "Step {position}". Badge: step `status` (`completed`→Succeeded, `failed`→Failed, `skipped`→Skipped, `running`→Running). Expanded body: "Input" = `input` as readable text. "Output" = `output` as readable text. If `error_message` is not null, show it in red. |
 
-#### Config fields
+**Live update rule:** if `data.status` is `running` or `pending`, send Request #50 again every 3 seconds. Stop when status is `completed` or `failed`. Stop after 20 tries and show: "Still running. Pull to refresh."
 
-| Field          | Type    | Required | Notes |
-| -------------- | ------- | -------- | ----- |
-| `to`           | email   | yes      | Recipient. Typically `{{ trigger.from }}`. |
-| `subject`      | string  | yes      | Subject of the outgoing email. |
-| `intro_text`   | text    | no       | Optional sentence shown above the list. |
-| `attachments`  | string  | yes      | Defaults to `{{ trigger.attachments }}`. Leave the default untouched. |
+**Every button on this screen:**
 
-The `attachments` field is typed `string` in the catalog even though the
-resolved value is an array. This is intentional: the mobile client submits
-the literal template string `"{{ trigger.attachments }}"`, and the existing
-template resolver's whole-string path returns the raw PHP array at execution
-time. No new field type is introduced, and the catalog's field-type set is
-unchanged.
+| Button | What happens when tapped |
+|---|---|
+| Step card header | Expand or collapse that card. Send nothing. |
+| Pull down to refresh | Send Request #50 again. |
+| Back arrow | Go back to History. |
 
-**Mobile should submit the field's declared `default` verbatim.** Do not
-parse, stringify, or alter the value. Do not attempt to pre-compute the
-links on the client.
+### Screen 15 — Profile / Settings
 
-#### Body composition
+No screenshot — build as described.
+Layout: user name and email at top. Buttons: "Log out", "Deactivate account" (red).
 
-The backend iterates the resolved attachments and:
-- Skips any entry that is not an array.
-- Skips any entry whose `web_view_link` is not a string, is empty, or is
-  whitespace-only.
-- Uses the entry's `filename` as the anchor text; falls back to the literal
-  `Attachment` when `filename` is missing or empty.
-- HTML-escapes both the URL and the filename.
+**When this screen opens, send this request:**
 
-If no eligible attachments remain, the body is:
+**Request #3 (send this):**
 
-```html
-<p>Attachments could not be linked.</p>
+```http
+GET {BASE_URL}/api/user
+Authorization: Bearer {token}
+Accept: application/json
 ```
 
-If the user supplied `intro_text`, it is HTML-escaped and rendered as a
-leading `<p>...</p>` paragraph.
+Show `data.name` and `data.email`.
 
-#### Output keys
+**Every button on this screen:**
 
-`sent` (boolean), `message_id` (string | null). Identical shape to
-`send_email`. A later step can reference the output via
-`{{ steps.N.output.message_id }}`.
+| Button | What happens when tapped |
+|---|---|
+| Log out | 1. Send Request #4. 2. Delete the saved token (even if the request fails). 3. Go to the Login screen. |
+| Deactivate account | 1. Confirm dialog: "Deactivate your account? You will be logged out and your account will be deleted." Buttons: "Cancel" and "Deactivate". 2. If confirmed, send Request #5 with body `{}`. 3. Delete the saved token. Go to the Login screen. |
 
-#### What it does not do
-
-- Does not read attachment bytes from Drive. It only sends links.
-- Does not attach binary content to the outgoing email.
-- Does not create or modify Drive permissions.
-- Does not add OAuth scopes. Only `gmail.send` is required, the same scope
-  already used by `send_email`.
 
 ---
 
-## 6. Gmail labels
+## 4. Request reference — every request, numbered
 
+Header sets. Each card names one set. Copy the set exactly.
+
+**Set A — Public, with body:**
+```http
+Accept: application/json
+Content-Type: application/json
 ```
-GET /api/gmail/labels?connection_id=12
-Authorization: Bearer <token>
+
+**Set B — Logged in, no body:**
+```http
+Authorization: Bearer {token}
+Accept: application/json
 ```
 
-Returns the whitelisted labels for the referenced Gmail connection.
+**Set C — Logged in, with body:**
+```http
+Authorization: Bearer {token}
+Accept: application/json
+Content-Type: application/json
+```
 
-Response (HTTP 200):
+**Set D — Logged in, with body, mobile:**
+```http
+Authorization: Bearer {token}
+Accept: application/json
+Content-Type: application/json
+X-Client-Platform: mobile
+```
+
+Global error behaviour for every card: `401` → Rule 8. `429` → Rule 9. `422` → Rule 10. `500` → "Something went wrong on the server. Please try again." No internet → "No connection. Check your internet and tap Retry." Card error tables list only the special cases on top of these.
+
+### Auth requests
+
+#### Request #1 — Register
+- **Purpose:** Create a new user account.
+- **Method + URL:** `POST {BASE_URL}/api/register`
+- **Headers:** Set A.
+- **Body:**
+
+| Field | Type | Required? | Where the value comes from |
+|---|---|---|---|
+| `name` | text, max 255 | Yes | Register screen, Name field. |
+| `email` | email, max 255 | Yes | Register screen, Email field. |
+| `password` | text, 8–255 chars | Yes | Register screen, Password field. |
+| `access_expiry` | date `YYYY-MM-DD` | Yes | One year from today (see Screen 2). |
+| `st_num` | number | No | Only if the app asks for a student number. Else omit. |
+
+- **Copy-paste body:** `{ "name": "Amr", "email": "amr@example.com", "password": "secret123", "access_expiry": "2027-12-03" }`
+- **Success (201):** `{ "message": "...", "data": { "id": 20, "name": "Amr", "email": "amr@example.com", "st_num": null, "access_expiry": "2027-12-03", "has_bot_access": true } }`
+- **Save these values:** nothing. No token is returned. Send Request #2 next.
+- **Errors:** `422` field errors (duplicate email is also `422`).
+
+#### Request #2 — Login
+- **Purpose:** Log in and get the token.
+- **Method + URL:** `POST {BASE_URL}/api/login`
+- **Headers:** Set A.
+- **Body:**
+
+| Field | Type | Required? | Where the value comes from |
+|---|---|---|---|
+| `email` | email | Yes | Login screen. |
+| `password` | text | Yes | Login screen. |
+
+- **Copy-paste body:** `{ "email": "amr@example.com", "password": "secret123" }`
+- **Success (200):** `{ "message": "...", "data": { "token": "12|abc123", "user": { "id": 20, "name": "Amr", "email": "amr@example.com", "avatar": null, "has_bot_access": true, "access_expiry": "2027-12-03" } } }`
+- **Save these values:** `data.token` → secure storage = `{token}`. `data.user` → show on Profile screen.
+- **Errors:** `401` wrong email or password → "Wrong email or password." `429` after 5 failed tries in 60 seconds → Rule 9.
+
+#### Request #3 — Current user
+- **Purpose:** Get the logged-in user's profile.
+- **Method + URL:** `GET {BASE_URL}/api/user`
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** `{ "message": "...", "data": { "id": 20, "name": "Amr", "avatar": null, "email": "amr@example.com", "has_bot_access": true, "access_expiry": "2027-12-03" } }`
+- **Save these values:** show `data.name`, `data.email` on Profile.
+- **Errors:** `401` → Rule 8.
+
+#### Request #4 — Logout
+- **Purpose:** Log out this device. Kills the current token.
+- **Method + URL:** `POST {BASE_URL}/api/logout`
+- **Headers:** Set C. **Body:** `{}`.
+- **Success (200):** `{ "message": "..." }`
+- **Save these values:** delete the saved token. Go to Login.
+- **Errors:** `401` → still delete the token and go to Login.
+
+#### Request #5 — Deactivate account
+- **Purpose:** Delete (soft-delete) the user's account and kill all tokens.
+- **Method + URL:** `POST {BASE_URL}/api/account/deactivate`
+- **Headers:** Set C.
+- **Body:** `{}` — or `{ "reason": "text" }` if the app asks why. `reason` is optional text.
+- **Success (200):** `{ "message": "..." }`
+- **Save these values:** delete the saved token. Go to Login.
+- **Errors:** `401` → Rule 8. Always confirm with the user before sending.
+
+#### Request #6 — Forgot password (send code)
+- **Purpose:** Email a numeric reset code to the user.
+- **Method + URL:** `POST {BASE_URL}/api/password/forgot`
+- **Headers:** Set A.
+- **Body:** `email` (email, required) — from the Forgot screen.
+- **Copy-paste body:** `{ "email": "amr@example.com" }`
+- **Success (200):** `{ "message": "..." }` — same response even if the email does not exist.
+- **Save these values:** keep the typed email for Request #7.
+- **Errors:** `429` → Rule 9 (limits: 5 per email per hour).
+
+#### Request #7 — Reset password
+- **Purpose:** Set a new password using the emailed code.
+- **Method + URL:** `POST {BASE_URL}/api/password/reset`
+- **Headers:** Set A.
+- **Body:**
+
+| Field | Type | Required? | Where the value comes from |
+|---|---|---|---|
+| `email` | email | Yes | Same email as Request #6. |
+| `code` | text, 4–10 chars | Yes | The code from the user's email inbox. |
+| `password` | text, 6–255 chars | Yes | Reset screen, New password field. |
+
+- **Copy-paste body:** `{ "email": "amr@example.com", "code": "123456", "password": "newsecret123" }`
+- **Success (200):** `{ "message": "..." }` → go to Login.
+- **Errors:** `422` wrong/expired code → "This code is wrong or expired. Request a new code." Code lives 15 minutes, max 5 tries.
+
+#### Request #8 — Google social login start (DO NOT USE in the app yet)
+- **Purpose:** Starts web Google login. It has NO mobile return. Do not put a Google login button in the app.
+- **Method + URL:** `GET {BASE_URL}/api/auth/google/redirect` (browser flow, public).
+- **What happens:** Google → server callback → browser redirects to a web page with `?token=...`. Your app never receives it. Wait for the backend team to add a mobile deeplink.
+
+#### Request #9 — Google social login callback (never call)
+- **Purpose:** Server endpoint Google redirects to. The app never calls it.
+- **Method + URL:** `GET {BASE_URL}/api/auth/google/callback`
+
+#### Request #10 — Facebook link start (backend gap — ask before using)
+- **Purpose:** Link a Facebook account to the logged-in user.
+- **Method + URL:** `GET {BASE_URL}/api/auth/facebook/redirect`
+- **Headers:** needs the bearer token in practice (returns `401` without a user). Open in a webview that sends the `Authorization` header, or ask the backend team for the supported mobile pattern.
+- **What happens:** redirects to facebook.com. After approval, Facebook returns to Request #11.
+
+#### Request #11 — Facebook link callback (never call directly)
+- **Purpose:** Server endpoint Facebook redirects to.
+- **Method + URL:** `GET {BASE_URL}/api/auth/facebook/callback?code=...&state=...`
+- **Success (200):** JSON `{ "message": "Facebook account linked successfully", "facebook_user_id": "..." }` — no deeplink. If you open this flow in a webview, watch for this JSON text, then close the webview.
+- **Errors:** `400` bad code/state → "Linking failed. Please try again."
+
+#### Request #12 — Facebook pages
+- **Purpose:** List Facebook Pages of the linked account.
+- **Method + URL:** `GET {BASE_URL}/api/facebook/pages`
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** raw array (no envelope): `[ { "id": "123", "name": "My Page", "category": "Brand" } ]`
+- **Save these values:** `id` of the chosen page → `{page_id}` for Requests #13 and #15.
+- **Errors:** `400` no linked account or fetch failed → "No Facebook account linked."
+
+#### Request #13 — Facebook leads for a page
+- **Purpose:** Get leads collected by a Page's forms.
+- **Method + URL:** `POST {BASE_URL}/api/facebook/leads`
+- **Headers:** Set C.
+- **Body:** `page_id` (text, required) — from Request #12, field `id`.
+- **Copy-paste body:** `{ "page_id": "123" }`
+- **Success (200):** raw array of lead objects. Each lead also has `form_name`.
+- **Save these values:** lead `id` → `{leadId}` for Request #14.
+- **Errors:** `403` page not accessible → "You do not have access to this page."
+
+#### Request #14 — One Facebook lead
+- **Purpose:** Get one lead's full details.
+- **Method + URL:** `GET {BASE_URL}/api/facebook/leads/{leadId}` — `{leadId}` from Request #13.
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** raw lead object.
+- **Errors:** `404` → "Lead not found."
+
+#### Request #15 — Facebook page insights
+- **Purpose:** Get 30 days of daily Page statistics.
+- **Method + URL:** `POST {BASE_URL}/api/facebook/insights`
+- **Headers:** Set C.
+- **Body:** `page_id` (text, required) — from Request #12.
+- **Copy-paste body:** `{ "page_id": "123" }`
+- **Success (200):** raw Meta insights payload. Show the numbers it contains; field names come from Meta.
+- **Errors:** `403` no access → "You do not have access to this page." `400` Meta error → "Facebook could not load insights. Try again."
+
+### Catalog request
+
+#### Request #16 — Catalog (all apps, triggers, actions)
+- **Purpose:** Get everything the app can offer. All lists and forms render from this.
+- **Method + URL:** `GET {BASE_URL}/api/catalog`
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** `{ "message": "...", "data": { "integrations": [ ... ] } }` — full example in the Screen 5 notes and below.
+- **Save these values:** the whole `data.integrations` array, in memory. Re-send this request when the app starts and after any `409 not_implemented`.
+- **Errors:** `401` → Rule 8.
+
+How to read the catalog (exact rules):
+1. Each integration has `integration_key`, `name`, `description`, `implemented`, `executable`, `triggers`, `actions`.
+2. Show an integration as usable only if `executable` is `true`.
+3. Each trigger has `trigger_key`, `label`, `capability`, `executable`, `config`.
+4. Each action has `action_key`, `label`, `capability`, `executable`, `config`.
+5. Show a trigger/action only if its `executable` is `true`.
+6. `config` is the form definition: one entry per field. Field keys: `label`, `type`, `required`, optional `description`, `default`, `options`, `picker`.
+7. If a field has `picker`, build a "Select" button. `picker.resource_type` tells the Picker recipe which type to request.
+8. The field's key (e.g. `form_id`) is the key you send inside `config` bodies.
+9. Exception today: `google.analytics` says `executable: true` but does not run. Hide Analytics until the backend team confirms the fix.
+
+Example (trimmed):
 
 ```json
-{
-    "message": "Labels retrieved successfully.",
-    "data": [
-        { "id": "INBOX", "name": "INBOX", "type": "system" },
-        { "id": "Label_1", "name": "My label", "type": "user" }
-    ]
-}
+{ "integration_key": "google.forms", "name": "Google Forms", "executable": true,
+  "triggers": [ { "trigger_key": "new_form_response", "label": "New Form Response", "capability": "forms", "executable": true,
+    "config": { "form_id": { "label": "Form ID", "type": "string", "required": true, "picker": { "resource_type": "form", "mime_type": "application/vnd.google-apps.form" } } } } ],
+  "actions": [ { "action_key": "get_form_details", "label": "Get Form Details", "capability": "forms", "executable": true, "config": { "form_id": { "label": "Form ID", "type": "string", "required": true, "picker": { "resource_type": "form" } } } } ] }
 ```
 
-- `connection_id` is optional. If omitted, the backend resolves credentials via legacy user tokens.
-- If `connection_id` is supplied but is not owned by the caller ŌĆÆ 404 `{ "message": "Connection not found" }`.
-- Errors from Gmail ŌĆÆ HTTP 500 with a descriptive message.
+### Connection requests
 
-Why labels are separate from the catalog:
+#### Request #17 — List connections
+- **Purpose:** Get the user's linked Google accounts.
+- **Method + URL:** `GET {BASE_URL}/api/connections`
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** `{ "message": "...", "data": [ { "id": 7, "provider": "google", "email": "amr@example.com", "display_name": "Amr", "status": "active", "capabilities": ["drive", "sheets", "forms"], "has_refresh_token": true, "token_expires_at": "2026-12-03T13:00:00+00:00", "needs_reauth": false, "incomplete": false } ] }`
+- **Save these values:** whole `data` array. Each `id` → `{connection_id}`. Use `capabilities` to fill connection dropdowns. Use `needs_reauth` to show Reconnect buttons.
+- **Errors:** `401` → Rule 8.
 
-- Label values depend on the user's Gmail account. They cannot be hardcoded in the catalog.
-- The catalog declares `label_id` with `type: "select"` and `options_source: { operation_id: "gmail.labels", params: { connection_id: "{{connection_id}}" } }`.
-- Mobile resolves `options_source.operation_id` against the published Swagger spec. `gmail.labels` maps to `GET /api/gmail/labels`. Mobile substitutes `{{connection_id}}` with the currently selected connection ID, calls the endpoint, and maps the returned `data[]` items to `{ value: item.id, label: item.name }`.
+#### Request #18 — Get one connection
+- **Purpose:** Refresh one account's status (e.g. after reconnect).
+- **Method + URL:** `GET {BASE_URL}/api/connections/{connection_id}` — id from Request #17.
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** `{ "message": "...", "data": { ...one connection object, same shape as #17... } }`
+- **Errors:** `404` → "Account not found." Reload Request #17.
 
-**How to build the trigger config in mobile:**
+#### Request #19 — Connect Google (start)
+- **Purpose:** Start linking a Google account for one capability.
+- **Method + URL:** `POST {BASE_URL}/api/connections/google/start`
+- **Headers:** Set D (mobile header required).
+- **Body:** `capability` (text, required in practice): one of `gmail`, `drive`, `sheets`, `forms`. Value comes from which row the user tapped.
+- **Copy-paste body:** `{ "capability": "gmail" }`
+- **Success (200):** `{ "redirect_url": "https://accounts.google.com/..." }` — open in browser (recipe 5.1).
+- **Save these values:** nothing yet. After the deeplink returns, send Request #17.
+- **Errors:** `422` unknown capability → "This app cannot be connected yet."
 
-1. Read the trigger's `config.label_id` object from the Catalog.
-2. See `type: "select"` ŌĆÆ render a dropdown.
-3. See `options_source.operation_id: "gmail.labels"` ŌĆÆ resolve this operation through the API contract.
-4. Substitute `{{connection_id}}` with the user's chosen Gmail connection ID.
-5. Call the endpoint. Render `data[]` as options.
-6. When the user picks a label ŌĆÆ put its `id` into `config.label_id`.
-7. When the user picks "all mail" ŌĆÆ omit `label_id` from `config` entirely (do NOT send `null` or `""`).
+#### Request #20 — Google connect callback (never call)
+- **Purpose:** Server endpoint Google redirects to after approval.
+- **Method + URL:** `GET {BASE_URL}/api/connections/google/callback`
+- **Your job:** only handle the deeplink it produces: `brooklynai://connections/google?status=success` or `?status=failed&error=<code>`.
 
-**No Gmail-specific hardcoding in the mobile app.** The mobile app reads `options_source` and resolves it declaratively.
+#### Request #21 — Reconnect a connection
+- **Purpose:** Fix a connection with `needs_reauth: true`, or refresh its permission.
+- **Method + URL:** `POST {BASE_URL}/api/connections/{connection_id}/reconnect` — id from Request #17.
+- **Headers:** Set D (mobile header required).
+- **Body:** `{}`. Optional: `{ "capability": "drive" }` to force a capability.
+- **Success (200):** `{ "connection_id": 7, "redirect_url": "...", "capability": "drive" }` — open `redirect_url` (recipe 5.1 Part B).
+- **Errors:** `422` `no_reconnectable_capability` → run Request #19 instead. `404` → reload Request #17.
 
-Label mutation (create/update/delete) is **not implemented as an HTTP endpoint**. The `gmail.labels` scope is part of Gmail capability consent. Push / Pub/Sub / `historyId` cursors are **not implemented**.
+#### Request #22 — Disconnect
+- **Purpose:** Remove a linked Google account from BrooklynAi.
+- **Method + URL:** `DELETE {BASE_URL}/api/connections/{connection_id}` — id from Request #17.
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** `{ "message": "..." }` → send Request #17 again.
+- **Errors:** `404` → reload Request #17. Warn the user first: flows using this account will fail validation afterwards.
+
+### Picker requests
+
+#### Request #23 — Picker start
+- **Purpose:** Start choosing a Google file/form/sheet/folder.
+- **Method + URL:** `POST {BASE_URL}/api/picker/start`
+- **Headers:** Set D (mobile header required).
+- **Body:** `resource_type` (text, optional): `drive_file`, `spreadsheet`, `form`, or `folder`. Value comes from the catalog field's `picker.resource_type`. Default `drive_file`.
+- **Copy-paste body:** `{ "resource_type": "form" }`
+- **Success (200):** `{ "picker_url": "...", "resource_type": "form", "expires_at": "..." }` — open `picker_url` in browser (recipe 5.2). Session lives 300 seconds.
+- **Errors:** `409` `drive_connection_required` → connect Drive first (recipe 5.1). `422` bad type. `429` → Rule 9 (limit 10/min).
+
+#### Request #24 — Picker mobile callback (never call)
+- **Purpose:** Server endpoint Google redirects to after the user picks.
+- **Method + URL:** `GET {BASE_URL}/api/picker/mobile/callback?state=...&code=...&picked_file_ids=...`
+- **Your job:** none. The server continues to Request #25's page, which deeplinks to your app.
+
+#### Request #25 — Picker mobile return page (never call)
+- **Purpose:** Server page that fires the deeplink into your app.
+- **Method + URL:** `GET {BASE_URL}/picker/mobile/return?rt=<token>`
+- **Your job:** handle the deeplink: `brooklynai://picker/result?status=success&ticket=<ticket>` or `?status=failed&error=<code>`. Save `ticket` for Request #26.
+
+#### Request #26 — Picker attach (save the picked file into the node)
+- **Purpose:** Attach the picked file to a trigger or step. This saves it on the server.
+- **Method + URL:** `POST {BASE_URL}/api/picker/attach`
+- **Headers:** Set C.
+- **Body:**
+
+| Field | Type | Required? | Where the value comes from |
+|---|---|---|---|
+| `ticket` | text | Yes | Deeplink query `ticket` (Request #25). |
+| `workflow_id` | number | Yes | The flow being edited, `data.id`. |
+| `node_type` | `trigger` or `action` | Yes | Which screen the field is on. |
+| `node_id` | number | Yes | Trigger: `data.trigger.id` from Request #33. Action: step `position`. |
+
+- **Copy-paste body:** `{ "ticket": "abc123ticket", "workflow_id": 12, "node_type": "trigger", "node_id": 5 }`
+- **Success (200):** `{ "status": "ok", "workflow_id": 12, "node_type": "trigger", "node_id": 5, "resource": { "id": "1AbC...", "name": "T-Shirt Sign Up", "mime_type": "application/vnd.google-apps.form", "web_view_link": "...", "resource_type": "form" }, "config_key": "form_id" }`
+- **Save these values:** show `resource.name` on the field. The server already saved `resource.id`. Ticket is now used up.
+- **Errors:** see recipe 5.2 error table.
+
+#### Request #27 — Picker resources of a flow (file labels)
+- **Purpose:** Get the picked-file names to label Picker fields in the Editor.
+- **Method + URL:** `GET {BASE_URL}/api/workflows/{workflow_id}/picker-resources`
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** `{ "status": "ok", "workflow_id": 12, "trigger": { "node_type": "trigger", "node_id": 5, "config_key": "form_id", "resource": { "id": "1AbC...", "name": "T-Shirt Sign Up" } }, "steps": [ { "node_type": "action", "node_id": 1, "config_key": "spreadsheet_id", "resource": { "id": "1XyZ...", "name": "BrooklynAI Responses" } } ] }`
+- **Save these values:** match by `node_type` + `node_id`. Show `resource.name`. `resource: null` → "Not selected yet". `resource.error: "resource_unavailable"` → "File unavailable".
+- **Errors:** `403` `workflow_not_owned` → go to Flows list. `404` → go to Flows list.
+
+#### Request #28 — Picker redeem (preview only — do not use in flows)
+- **Purpose:** Preview a picked file without attaching. It DESTROYS the ticket.
+- **Method + URL:** `POST {BASE_URL}/api/picker/redeem`
+- **Headers:** Set C. **Body:** `{ "ticket": "abc123ticket" }` (ticket from deeplink).
+- **Success (200):** `{ "status": "ok", "resource_type": "form", "file": { "file_id": "1AbC...", "name": "T-Shirt Sign Up", "mime_type": "...", "resource_type": "form", "web_view_link": "..." } }`
+- **Warning:** never call this before Request #26. Attach will fail afterwards.
+
+#### Request #29 — Picker hosted page (web only — never call)
+- **Purpose:** The web Picker page. Mobile uses Requests #23–#26 instead.
+- **Method + URL:** `GET {BASE_URL}/picker/hosted?state=...`
+
+#### Request #30 — Picker complete (web only — never call)
+- **Purpose:** Called by the web Picker page, not by the app.
+- **Method + URL:** `POST {BASE_URL}/api/picker/complete`
+- **Note for you:** this endpoint can return HTTP `200` with `{ "status": "failed" }`. That is why Rule 7 exists.
+
+### Workflow requests
+
+#### Request #31 — List flows
+- **Purpose:** Get the user's flows for the home screen. With `?trashed=true`, get deleted flows.
+- **Method + URL:** `GET {BASE_URL}/api/workflows` — deleted view: `GET {BASE_URL}/api/workflows?trashed=true`
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** see Screen 4 example.
+- **Save these values:** each item's `id` → `{workflow_id}` when tapped. Count items for Total. Count `status == "active"` for the badge.
+- **Errors:** `422` bad `trashed` value (only send `true` or omit the parameter).
+
+#### Request #32 — Create flow
+- **Purpose:** Create a new draft flow.
+- **Method + URL:** `POST {BASE_URL}/api/workflows`
+- **Headers:** Set C.
+- **Body:** `name` (text ≤120, required, from Create dialog). `description` (text ≤5000, optional).
+- **Copy-paste body:** `{ "name": "T-Shirt orders", "description": "Form to Sheet and email" }`
+- **Success (201):** `{ "message": "...", "data": { "id": 12, "name": "T-Shirt orders", "status": "draft", ... } }`
+- **Save these values:** `data.id` → `{workflow_id}`.
+- **Errors:** `422` → show `errors.name` under the name field.
+
+#### Request #33 — Get one flow (editor load)
+- **Purpose:** Load a flow with its trigger and steps.
+- **Method + URL:** `GET {BASE_URL}/api/workflows/{workflow_id}`
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** see Screen 8 example.
+- **Save these values:** `data.trigger.id` → `{trigger_row_id}` for Picker attach. Each `data.steps[].position` → `{position}` for step requests. Show `config` values exactly as saved.
+- **Errors:** `404` → "Not found. It may have been deleted." Go to Flows list.
+
+#### Request #34 — Rename flow
+- **Purpose:** Change a flow's name/description.
+- **Method + URL:** `PUT {BASE_URL}/api/workflows/{workflow_id}`
+- **Headers:** Set C.
+- **Body:** `name` (text ≤120, required — always send the full current name). `description` (optional).
+- **Copy-paste body:** `{ "name": "T-Shirt orders v2", "description": "Form to Sheet and email" }`
+- **Success (200):** `{ "message": "...", "data": { ...updated flow... } }`
+- **Errors:** `404`, `422` (show field errors).
+
+#### Request #35 — Set or replace trigger
+- **Purpose:** Save the trigger choice and its settings.
+- **Method + URL:** `PUT {BASE_URL}/api/workflows/{workflow_id}/trigger`
+- **Headers:** Set C.
+- **Body:**
+
+| Field | Type | Required? | Where the value comes from |
+|---|---|---|---|
+| `integration_key` | text | Yes | Catalog: chosen trigger's integration, e.g. `google.forms`. |
+| `trigger_key` | text | Yes | Catalog: chosen trigger, e.g. `new_form_response`. |
+| `connection_id` | number | For Google triggers, yes | Connection dropdown (Request #17 `id`). |
+| `interval_minutes` | number 1–1440 | No | Interval picker: 5, 10, 60, or 1440. Omit = server default 5. |
+| `config` | object | When the trigger has fields | One entry per catalog field. Picker fields: value = `resource.id` from Request #26. Drive folder triggers must include `folder_id`. |
+
+- **Copy-paste body:** `{ "integration_key": "google.forms", "trigger_key": "new_form_response", "connection_id": 7, "interval_minutes": 5, "config": { "form_id": "1AbC..." } }`
+- **Success (200):** `{ "message": "...", "data": { "id": 5, "integration_key": "google.forms", "trigger_key": "new_form_response", "connection_id": 7, "config": { "form_id": "1AbC..." }, "interval_minutes": 5 } }`
+- **Save these values:** `data.id` → `{trigger_row_id}`.
+- **Errors:** `422` unknown keys / missing `folder_id` / bad template → show field errors. `409` `not_implemented` → "This feature is not available yet."
+
+#### Request #36 — Remove trigger
+- **Purpose:** Delete the flow's trigger.
+- **Method + URL:** `DELETE {BASE_URL}/api/workflows/{workflow_id}/trigger`
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** `{ "message": "..." }` → reload Request #33.
+- **Errors:** `404` → reload Request #33.
+
+#### Request #37 — Add step
+- **Purpose:** Add a new action at the end of the flow.
+- **Method + URL:** `POST {BASE_URL}/api/workflows/{workflow_id}/steps`
+- **Headers:** Set C.
+- **Body:** `integration_key` (yes, catalog), `action_key` (yes, catalog), `connection_id` (number, send when known), `config` (object, send `{}` first, fill it on the Step screen).
+- **Copy-paste body:** `{ "integration_key": "google.gmail", "action_key": "send_email", "connection_id": 7, "config": {} }`
+- **Success (201):** `{ "message": "...", "data": { "id": 21, "position": 1, "integration_key": "google.gmail", "action_key": "send_email", "connection_id": 7, "config": {} } }`
+- **Save these values:** `data.position` → open Step config for that position.
+- **Errors:** `409` `not_implemented` → hide that action, reload catalog. `422` → show field errors.
+
+#### Request #38 — Save step (replace step settings)
+- **Purpose:** Save a step's full settings. This replaces the step completely.
+- **Method + URL:** `PUT {BASE_URL}/api/workflows/{workflow_id}/steps/{position}` — `{position}` from Request #33.
+- **Headers:** Set C.
+- **Body:** same fields as Request #37. Send ALL of them every time, including unchanged ones. `config` = one entry per catalog field. Text values may contain `{{ ... }}` templates inserted via Request #42.
+- **Copy-paste body:** `{ "integration_key": "google.gmail", "action_key": "send_email", "connection_id": 7, "config": { "to": "{{ trigger.output.email }}", "subject": "Thanks", "body": "Hi {{ trigger.output.name }}", "is_html": false } }`
+- **Success (200):** `{ "message": "...", "data": { ...saved step... } }`
+- **Errors:** `404` step gone → reload Request #33. `422` → field errors. `409` `not_implemented` → hide action, reload catalog.
+- **Reorder note:** there is no reorder request. To reorder: rewrite each step's contents with this request, fix any `{{ steps.N.output }}` texts to the new numbers, then validate (Request #43).
+
+#### Request #39 — Delete step
+- **Purpose:** Remove one step.
+- **Method + URL:** `DELETE {BASE_URL}/api/workflows/{workflow_id}/steps/{position}`
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** `{ "message": "..." }` → reload Request #33. Positions keep their numbers (a gap remains). That is correct.
+- **Errors:** `404` → reload Request #33.
+
+#### Request #40 — Delete flow (soft delete)
+- **Purpose:** Move a flow to Deleted.
+- **Method + URL:** `DELETE {BASE_URL}/api/workflows/{workflow_id}`
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** `{ "message": "..." }` → reload Request #31.
+- **Errors:** `404` → reload Request #31. Always confirm with the user first.
+
+#### Request #41 — Restore flow
+- **Purpose:** Bring a deleted flow back.
+- **Method + URL:** `POST {BASE_URL}/api/workflows/{workflow_id}/restore`
+- **Headers:** Set C. **Body:** `{}`.
+- **Success (200):** `{ "message": "...", "data": { ...flow... } }`
+- **Errors:** `409` flow is not deleted → "This flow cannot be restored." `404` → reload the deleted list.
+
+### Variables, validate, run requests
+
+#### Request #42 — Variables for the value picker
+- **Purpose:** List values the user can insert into a step's fields.
+- **Method + URL:** `GET {BASE_URL}/api/workflows/{workflow_id}/variables?for_step={position}` — `{position}` = step being edited. Omit `?for_step=` only when editing outside a step context.
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** see Screen 10 example. No `message` field. Normal.
+- **Save these values:** for each variable: `path` (insert as `{{ path }}`), `label` (row title), `type`, `availability` (`optional` → show "may be empty"). Re-send this request after the trigger or any earlier step changes.
+- **Errors:** `404` → go to Flows list. `422` bad `for_step` → send a valid position number.
+
+#### Request #43 — Validate flow
+- **Purpose:** Check the saved flow for problems. Changes nothing.
+- **Method + URL:** `POST {BASE_URL}/api/workflows/{workflow_id}/validate`
+- **Headers:** Set C. **Body:** `{}`.
+- **Success (200):** `{ "data": { "valid": false, "errors": [ { "location": "step:1", "code": "missing_required_field", "message": "..." } ] } }` — no `message` field. Normal.
+- **Save these values:** `data.valid` gates the Activate button. Show errors per Screen 11 table.
+- **Errors:** only `404` (flow gone).
+
+#### Request #44 — Activate flow
+- **Purpose:** Turn the flow live. Automatic runs start.
+- **Method + URL:** `POST {BASE_URL}/api/workflows/{workflow_id}/activate`
+- **Headers:** Set C. **Body:** `{}`.
+- **Success (200):** `{ "message": "...", "data": { ...flow with "status": "active"... } }`
+- **Save these values:** set badge to "Active".
+- **Errors:** `409` with `error` code → the flow is invalid: send Request #43, show Screen 11. `409` already active → just set the badge to "Active".
+
+#### Request #45 — Pause flow
+- **Purpose:** Stop automatic runs.
+- **Method + URL:** `POST {BASE_URL}/api/workflows/{workflow_id}/pause`
+- **Headers:** Set C. **Body:** `{}`.
+- **Success (200):** `{ "message": "...", "data": { ...flow with "status": "paused"... } }`
+- **Errors:** `409` → reload Request #33 and show the real status.
+
+#### Request #46 — Execute flow now (manual run)
+- **Purpose:** Run the flow once, right now, with optional custom trigger data.
+- **Method + URL:** `POST {BASE_URL}/api/workflows/{workflow_id}/execute`
+- **Headers:** Set C.
+- **Body:** `trigger_payload` (object, optional — data templates resolve against; send `{}` for a plain run). `idempotency_key` (text ≤191, optional — send a unique value like `"app-20261203-001"` if you must avoid double-runs; never start it with `schedule:`, `gmail:`, or `test:`).
+- **Copy-paste body:** `{ "trigger_payload": {} }`
+- **Success (201):** `{ "message": "...", "data": { ...execution object, see Request #50... } }`. Same `idempotency_key` sent again → `200` with the original execution. That is correct, not an error.
+- **Save these values:** `data.id` → `{execution_id}`. Show result like Screen 14.
+- **Errors:** `409` paused or already running → "This flow cannot run right now."
+
+#### Request #47 — Test preview
+- **Purpose:** See exactly what a test run would use, without running anything.
+- **Method + URL:** `POST {BASE_URL}/api/workflows/{workflow_id}/test-run/preview`
+- **Headers:** Set C.
+- **Body:** `mode` (required): `"latest"`, `"sample"`, or `"custom"`. `payload` (object, only for `custom`, max 64 KB).
+- **Copy-paste body:** `{ "mode": "sample" }`
+- **Success (200):** `{ "message": "Test preview ready.", "data": { "mode": "sample", "payload": { ... }, "payload_source": "...", "steps": [ { "position": 1, "integration_key": "google.gmail", "action_key": "send_email", "resolved_config": { "to": "a@b.com" }, "warnings": [] } ], "warnings": [] } }`
+- **Save these values:** show `data.payload` and each step's `resolved_config`. Show warnings per Screen 12.
+- **Errors:** see Screen 12 error table.
+
+#### Request #48 — Test run
+- **Purpose:** Really run the flow once with test data. Emails really send. Polling is not affected.
+- **Method + URL:** `POST {BASE_URL}/api/workflows/{workflow_id}/test-run`
+- **Headers:** Set C. **Body:** same as Request #47.
+- **Success (201):** `{ "message": "...", "data": { "execution": { ...execution object... }, "test": { ...preview object... } } }`
+- **Save these values:** `data.execution.id` → `{execution_id}`. Show `data.execution` like Screen 14.
+- **Errors:** see Screen 12 error table. `409` = a run is already in progress.
+
+#### Request #49 — Executions list (history)
+- **Purpose:** List runs of one flow.
+- **Method + URL:** `GET {BASE_URL}/api/workflows/{workflow_id}/executions?limit=50` — `limit` optional, 1–50.
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** `{ "message": "...", "data": [ { ...execution objects... } ] }` — newest first. Field meanings: Screen 13.
+- **Save these values:** each `id` → `{execution_id}` on tap.
+- **Errors:** `404` → go to Flows list. `422` bad limit → send `limit=50`.
+
+#### Request #50 — Execution detail
+- **Purpose:** Full result of one run: trigger data + every step's input/output.
+- **Method + URL:** `GET {BASE_URL}/api/executions/{execution_id}` — id from Request #49 or a run response.
+- **Headers:** Set B. **Body:** none.
+- **Success (200):** see Screen 14 example.
+- **Save these values:** render per Screen 14. If `data.status` is `running`/`pending`, repeat this request every 3 seconds, max 20 times.
+- **Errors:** `404` → "Run not found." Go back to History.
+
 
 ---
 
-## 7. Error shapes
+### Appendix to Section 4 — Direct Google endpoints (only if a screen needs them)
 
-### 7.1 Unauthenticated (401)
+These requests do one Google job immediately. They do not create flows.
+Most screens do NOT need them. Build them only if a screen in your design calls Google directly.
 
-Laravel standard:
+Shared rules for every request in this appendix:
+- Headers: Set B for GET/DELETE, Set C for POST/PUT.
+- Optional `connection_id`: which Google account to use. GET/DELETE → add `?connection_id=7` to the URL. POST/PUT → add `"connection_id": 7` to the body. Omit it and the server picks a suitable account.
+- `404` "Connection not found" → show "Connect your Google account first." Then run recipe 5.1.
+- `422` → show field errors (Rule 10). `500` → "Something went wrong on the server. Please try again."
+- Success bodies are raw Google results (no `{message, data}` wrapper, unless the card says so). Show the fields that come back. If a field name surprises you, ask the backend team. Do not rename fields.
 
-```json
-{ "message": "Unauthenticated." }
-```
+**Warning — Docs, Calendar, Analytics:** these direct requests exist, but today's connections may not hold the Google permissions they need. They can fail at Google until the backend adds those capabilities. Ask the backend team before building screens on Requests #61–#79.
 
-Returned by any route under `auth:sanctum` when the token is missing or invalid.
+### Gmail direct
 
-**Exception:** `POST /api/login` returns `{ "message": "Invalid credentials." }` (also HTTP 401) for credential failures ŌĆö see ┬º1.7. That is the login-specific 401 body, not the middleware 401.
+#### Request #51 — Send one email now
+- **Purpose:** Send a single email immediately (not through a flow).
+- **Method + URL:** `POST {BASE_URL}/api/email/send`
+- **Body:** `to` (email, required), `subject` (text ≤255, required), `body` (text, required), `cc` (optional, comma-separated emails), `bcc` (optional), `is_html` (optional true/false, default true), `connection_id` (optional).
+- **Copy-paste body:** `{ "to": "a@b.com", "subject": "Hello", "body": "Hi there", "is_html": false }`
+- **Success (200):** `{ "message": "Email sent successfully!" }` → show "Email sent."
+- **Errors:** `500` "Email send failed" → "Email could not be sent. Try again." Send-only: there is no inbox/labels request.
 
-The 401 body itself is not localized. Treat HTTP 401 as a state code and do not depend on the message text ŌĆö see ┬º12.3.
+### Sheets direct
 
-### 7.2 Validation (422)
+#### Request #52 — List spreadsheets
+- **Purpose:** List spreadsheets this app can access (app-created or user-picked only — not every sheet in Drive).
+- **Method + URL:** `GET {BASE_URL}/api/google-sheets`
+- **Success (200):** `{ "spreadsheets": [ ... ], "count": 3 }`. Save each spreadsheet `id` → `{spreadsheet_id}`.
 
-```json
-{
-    "message": "The given data was invalid.",
-    "errors": { "<field>": ["<message>"] }
-}
-```
+#### Request #53 — Get spreadsheet info
+- **Purpose:** Read one spreadsheet's structure (tabs, title).
+- **Method + URL:** `GET {BASE_URL}/api/google-sheets/{spreadsheet_id}` — id from Request #52 or Picker.
+- **Success (200):** raw spreadsheet metadata object. **Errors:** `404` → "Spreadsheet not found."
 
-### 7.3 Not found / not owned (404)
+#### Request #54 — Add a tab to a spreadsheet
+- **Purpose:** Create a new sheet/tab inside a spreadsheet.
+- **Method + URL:** `POST {BASE_URL}/api/google-sheets/{spreadsheet_id}`
+- **Body:** `title` (text ≤100, required — the new tab name).
+- **Copy-paste body:** `{ "title": "December" }`
+- **Success (200):** raw result object.
 
-```json
-{ "message": "Workflow not found" }
-{ "message": "Workflow step not found" }
-{ "message": "Workflow trigger not found" }
-{ "message": "Connection not found" }
-{ "message": "Execution not found" }
-```
+#### Request #55 — Delete a tab
+- **Purpose:** Remove one tab from a spreadsheet.
+- **Method + URL:** `DELETE {BASE_URL}/api/google-sheets/{spreadsheet_id}`
+- **Body:** `sheet_id` (number, required — the tab's numeric id from Request #53). Send as JSON body.
+- **Copy-paste body:** `{ "sheet_id": 123456 }`
+- **Success (200):** raw result object. Confirm with the user before sending.
 
-Used for both "does not exist" and "belongs to another user". Mobile must not attempt to distinguish.
+#### Request #56 — Read cells
+- **Purpose:** Read values from a cell range.
+- **Method + URL:** `GET {BASE_URL}/api/google-sheets/{spreadsheet_id}/data?range=Sheet1!A1:D10` — `range` query value is required. Format: `TabName!A1:D10`.
+- **Success (200):** payload with the cell values (exact shape: verify against staging; show the returned rows).
 
-### 7.4 Conflict (409)
+#### Request #57 — Write cells (overwrite)
+- **Purpose:** Replace values in a range.
+- **Method + URL:** `PUT {BASE_URL}/api/google-sheets/{spreadsheet_id}/data`
+- **Body:** `range` (required, e.g. `"Sheet1!A1"`), `values` (required, 2D array: rows of cells).
+- **Copy-paste body:** `{ "range": "Sheet1!A1", "values": [["Email", "Name"], ["a@b.com", "Amr"]] }`
+- **Success (200):** raw result object.
 
-- Activation without a trigger ŌĆÆ `{ "message": "Workflow cannot be activated without a trigger" }`
-- Invalid lifecycle transition ŌĆÆ `{ "message": "Invalid workflow state transition" }`
-- Manual execution of a paused workflow ŌĆÆ `{ "message": "Workflow is not active" }`
-- Overlapping execution ŌĆÆ `{ "message": "An execution is already running for this workflow" }`
-- Capability validation ŌĆÆ structured error with `message`, `error`, `context` (see ┬º5.12)
-- Trigger–action incompatibility ŌĆÆ structured error with `error: "incompatible_trigger"` (see ┬º4.7 and ┬º5.21)
+#### Request #58 — Append rows
+- **Purpose:** Add new rows after the existing data.
+- **Method + URL:** `POST {BASE_URL}/api/google-sheets/{spreadsheet_id}/data`
+- **Body:** same as Request #57.
+- **Copy-paste body:** `{ "range": "Sheet1!A1", "values": [["a@b.com", "Amr"]] }`
+- **Success (200):** raw result object.
 
-### 7.5 OAuth / provider errors
+#### Request #59 — Clear cells
+- **Purpose:** Empty a range (values only).
+- **Method + URL:** `DELETE {BASE_URL}/api/google-sheets/{spreadsheet_id}/data`
+- **Body:** `range` (required). **Copy-paste body:** `{ "range": "Sheet1!A2:D10" }`
+- **Success (200):** raw result object. Confirm with the user before sending.
 
-`GET /api/connections/google/callback` returns 302 redirects with an `error=<code>` query parameter (see ┬º3.3). Not a JSON response.
+#### Request #60 — Append a row by header names
+- **Purpose:** Add one row by matching column header names. Safer than counting columns.
+- **Method + URL:** `POST {BASE_URL}/api/google-sheets/{spreadsheet_id}/append-under-header`
+- **Body:** `sheet_name` (required, tab name), `data` (required object: header name → value; values may be `null`).
+- **Copy-paste body:** `{ "sheet_name": "Sheet1", "data": { "Email": "a@b.com", "Name": "Amr" } }`
+- **Success (200):** raw result object.
 
-### 7.6 Server errors (500)
+### Docs direct
 
-Google provider failures from the integration endpoints (Gmail send, Calendar, Sheets, Docs, Analytics, labels) surface as HTTP 500 with a JSON body containing at least a `message` field. These are not meant to be interpreted field-by-field by the mobile client; treat them as retriable transient errors at the workflow-step level.
+#### Request #61 — List documents
+- **Purpose:** List Google Docs the app can access.
+- **Method + URL:** `GET {BASE_URL}/api/google/docs`
+- **Success (200):** payload with a documents list (verify shape against staging). Save each document id → `{documentId}`.
 
-### 7.7 Step template resolution failures
+#### Request #62 — Create document
+- **Purpose:** Create a new Google Doc.
+- **Method + URL:** `POST {BASE_URL}/api/google/docs`
+- **Body:** `title` (text ≤255, optional).
+- **Copy-paste body:** `{ "title": "Meeting notes" }`
+- **Success (200):** raw document object. Save its id → `{documentId}`.
 
-When a `{{ trigger.* }}` or `{{ steps.N.output.* }}` reference cannot be resolved at execution time, the step is marked `failed` and the execution status becomes `failed`. The step's `error_message` contains a descriptive string, for example:
+#### Request #63 — Get document
+- **Purpose:** Read one document's content.
+- **Method + URL:** `GET {BASE_URL}/api/google/docs/{documentId}`
+- **Success (200):** raw document object. Show its text content.
 
-```
-Template path "trigger.message_id" cannot be resolved.
-```
+#### Request #64 — Append text to document
+- **Purpose:** Add text at the end of a document.
+- **Method + URL:** `POST {BASE_URL}/api/google/docs/{documentId}`
+- **Body:** `text` (required).
+- **Copy-paste body:** `{ "text": "New paragraph." }`
+- **Success (200):** raw result object.
 
-or
+#### Request #65 — Replace document content
+- **Purpose:** Replace the document's whole content.
+- **Method + URL:** `PUT {BASE_URL}/api/google/docs/{documentId}`
+- **Body:** `content` (required).
+- **Copy-paste body:** `{ "content": "Full new text." }`
+- **Success (200):** message-style payload. Confirm with the user before sending (it overwrites).
 
-```
-Template path "steps.2.output.label_id" cannot be resolved.
-```
+#### Request #66 — Delete document
+- **Purpose:** Delete a document.
+- **Method + URL:** `DELETE {BASE_URL}/api/google/docs/{documentId}`
+- **Success (200):** message-style payload. Confirm with the user before sending.
 
-These are not HTTP errors ŌĆö the workflow execution itself returns `200`/`201` with the execution object, and the failure is recorded on the execution and step records. Mobile must inspect `data.status` and `data.steps[].status`, not just the HTTP status code, to detect this class of failure.
+#### Request #67 — Download document as PDF
+- **Purpose:** Get the document as a PDF file.
+- **Method + URL:** `GET {BASE_URL}/api/google/docs/{documentId}/pdf`
+- **Headers:** `Authorization: Bearer {token}` only. This response is a binary PDF, not JSON. Save the bytes as a file named `document.pdf`, then open/share it.
+
+#### Request #68 — Generate document from template (legacy)
+- **Purpose:** Generate a document from a server template.
+- **Method + URL:** `POST {BASE_URL}/api/google/docs/generate`
+- **Body:** `name`, `service`, `sign` (all required text), `title` (optional).
+- **Copy-paste body:** `{ "name": "Amr", "service": "Consulting", "sign": "A. Sallam" }`
+- **Success (200):** raw document object. Legacy flow — ask the backend team before building UI on it.
+
+#### Request #69 — Generate document and email it (legacy)
+- **Purpose:** Generate a document and email it to people.
+- **Method + URL:** `POST {BASE_URL}/api/google/docs/generate-and-email`
+- **Body:** `to` (required, array of emails), `subject` (required), `data` (required object), `body` (optional), `filename` (optional ≤255).
+- **Copy-paste body:** `{ "to": ["a@b.com"], "subject": "Your document", "data": { "name": "Amr" } }`
+- **Success (200):** raw result object. Legacy flow — ask the backend team first.
+
+### Calendar direct
+
+Date format for all Calendar requests: `YYYY-MM-DD HH:MM:SS`, example `"2026-12-05 10:00:00"`. `end` must be after `start`.
+
+#### Request #70 — Create calendar event
+- **Purpose:** Add an event to the user's Google Calendar.
+- **Method + URL:** `POST {BASE_URL}/api/calendar/events`
+- **Body:** `title` (≤255, required), `start` (required), `end` (required), `description` (optional), `attendees` (optional array of emails), `email_notification` (optional object `{send, subject, body}`).
+- **Copy-paste body:** `{ "title": "Team meeting", "start": "2026-12-05 10:00:00", "end": "2026-12-05 11:00:00" }`
+- **Success (201):** message + data payload with the created event. Save its id → `{eventId}`.
+
+#### Request #71 — List calendar events
+- **Purpose:** List events.
+- **Method + URL:** `GET {BASE_URL}/api/calendar/events`
+- **Success (200):** message + data payload with events. Save each `id` → `{eventId}`.
+
+#### Request #72 — Get one event
+- **Purpose:** Read one event.
+- **Method + URL:** `GET {BASE_URL}/api/calendar/events/{eventId}`
+- **Success (200):** event payload. **Errors:** `404` → "Event not found."
+
+#### Request #73 — Update event
+- **Purpose:** Change an event. Send the full event again.
+- **Method + URL:** `PUT {BASE_URL}/api/calendar/events/{eventId}`
+- **Body:** same as Request #70 (title/start/end required).
+- **Success (200):** event payload. **Errors:** `404` → "Event not found."
+
+#### Request #74 — Delete event
+- **Purpose:** Remove an event.
+- **Method + URL:** `DELETE {BASE_URL}/api/calendar/events/{eventId}`
+- **Success (200):** message payload. Confirm with the user before sending.
+
+### Analytics direct (GA4)
+
+#### Request #75 — List Analytics properties
+- **Purpose:** List GA4 properties the account can see.
+- **Method + URL:** `GET {BASE_URL}/api/google/analytics/properties`
+- **Success (200):** message + data payload. Save each property id → `{propertyId}`.
+
+#### Request #76 — Analytics report
+- **Purpose:** Get a report (sessions, users, etc.) for one property.
+- **Method + URL:** `POST {BASE_URL}/api/google/analytics/properties/{propertyId}`
+- **Body (all optional):** `startDate`, `endDate` (dates; defaults `30daysAgo` / `today`), `dimensions` (comma list, default `date,country,deviceCategory`), `metrics` (comma list, default `sessions,totalUsers,activeUsers,bounceRate`).
+- **Copy-paste body:** `{}` — defaults are fine for a first version.
+- **Success (200):** `{ "message": "Report retrieved successfully.", "data": { ... } }`. Show the rows in `data`.
+- **Errors:** `422` bad dates → "Check the dates."
+
+#### Request #77 — Realtime overview
+- **Purpose:** Who is on the site right now.
+- **Method + URL:** `GET {BASE_URL}/api/google/analytics/properties/{propertyId}/realtime`
+- **Success (200):** message + data payload.
+
+#### Request #78 — Home-screen metrics
+- **Purpose:** Summary numbers for a property home screen.
+- **Method + URL:** `POST {BASE_URL}/api/google/analytics/home-metrics/{propertyId}`
+- **Body:** `startDate`, `endDate` (both optional). Copy-paste body: `{}`.
+- **Success (200):** message + data payload.
+
+#### Request #79 — Top pages by views
+- **Purpose:** Most-viewed pages of a property.
+- **Method + URL:** `GET {BASE_URL}/api/google/analytics/viewsbypage/{propertyId}`
+- **Success (200):** message + data payload.
+
+### Not for mobile — never call these
+
+#### Request #80 — Scheduler tick (server only)
+- `POST {BASE_URL}/api/internal/scheduler/tick` — internal server heartbeat with its own secret token. The app never calls it. Automatic flow runs happen because the server calls this itself.
+
+#### Request #81 — Facebook webhook verify (Meta only)
+- `GET {BASE_URL}/api/webhooks/facebook-leads` — Meta's verification call. Not for the app.
+
+#### Request #82 — Facebook webhook receive (Meta only)
+- `POST {BASE_URL}/api/webhooks/facebook-leads` — Meta sends leads here. Not for the app.
+
+Old commented-out routes (for example `POST /test/login`) do not exist. If you find a URL not in this file, do not use it. Ask the backend team.
 
 ---
 
-## 8. Mobile end-to-end example (Gmail auto-reply)
+## 5. Special flows — follow these recipes exactly
 
-Preconditions:
+### 5.1 Connect Google (per capability)
 
-- User has authenticated and mobile holds a Sanctum token (via production Google OAuth, `POST /api/login`, or `/api/test/login` for dev/testing).
-- User has already connected a Gmail account with the `gmail` capability so a `connection_id` exists.
+Do this recipe when the user taps "Gmail" or "Google Drive" in the Connect sheet.
+Register this deeplink in the app first: `brooklynai://connections/google`
 
-Step 1 ŌĆö List connections
+**Part A — Connect a capability (first time, or adding a new one):**
 
+1. The user taps the Gmail row. (For Drive, the user taps the Google Drive row.)
+2. Send this request. For Gmail, `capability` is `"gmail"`. For Drive, `capability` is `"drive"`.
+
+```http
+POST {BASE_URL}/api/connections/google/start
+Authorization: Bearer {token}
+Accept: application/json
+Content-Type: application/json
+X-Client-Platform: mobile
 ```
-GET /api/connections
-Authorization: Bearer <token>
-```
-
-Pick `connection_id = 12` from `data[]`. Verify its `scopes` array contains
-`https://www.googleapis.com/auth/gmail.send` (for `send_email` /
-`reply_to_email`) or the relevant `gmail.*` scope for the action the user
-intends to configure. If not, prompt the user to reconnect.
-
-Step 2 ŌĆö Fetch catalog
-
-```
-GET /api/catalog
-Authorization: Bearer <token>
-```
-
-Confirm `google.gmail` exists; read its `triggers` and `actions`.
-
-Step 3 ŌĆö Create workflow
-
-```
-POST /api/workflows
-Body: { "name": "Gmail auto-reply" }
-```
-
-Capture `id = 42`, `status = "draft"`.
-
-Step 4 ŌĆö Resolve dynamic label options
-
-Read `catalog.integrations[google.gmail].triggers[new_email_received].config.label_id`:
 
 ```json
-{
-    "label": "Label",
-    "type": "select",
-    "required": false,
-    "options_source": {
-        "operation_id": "gmail.labels",
-        "params": { "connection_id": "{{connection_id}}" }
-    }
-}
+{ "capability": "gmail" }
 ```
 
-Resolve `gmail.labels` through the API contract ŌĆÆ `GET /api/gmail/labels`. Substitute `{{connection_id}} = 12`. Call:
+3. The response is `{ "redirect_url": "https://accounts.google.com/..." }`.
+4. Open `redirect_url` in the system browser or a Custom Tab / SFSafariViewController. Do not open it in a plain WebView without cookies; Google may block sign-in there.
+5. The user signs in to Google and approves.
+6. Google sends the user to the server. The server sends the user back to your app with this deeplink:
+   - Success: `brooklynai://connections/google?status=success`
+   - Failure: `brooklynai://connections/google?status=failed&error=<code>`
+7. If `status` is `success`: send Request #17 (connections list). Find the connection. Read its `capabilities` array. Update the screen: show the account email and capability chips. Show message: "Google account connected."
+8. If `status` is `failed`: show message by `error` value:
+   - Any error code → "Connecting failed. Please try again."
+   - `server_misconfigured` → "Server setup problem. Please tell the backend team."
+9. If the user closes the browser without finishing: nothing happens. The screen stays as it was. No error message.
 
-```
-GET /api/gmail/labels?connection_id=12
-```
+**Facts you must respect:**
 
-Render the returned `data[]` as a dropdown. Two possible user choices:
+- Connecting Gmail does NOT grant Drive. The consent screen asks only for email sending.
+- Connecting Drive grants three capabilities at once: `drive`, `sheets`, `forms`. They share one Google permission (`drive.file`). You cannot connect Sheets without Drive.
+- Adding a capability later = run this same recipe again with the new `capability` value. The same connection row grows. The connection `id` stays the same. Old flows keep working.
+- Always send `capability`. If you omit it, the connection authorises nothing.
+- Always send the `X-Client-Platform: mobile` header. Without it, step 6 never reaches your app.
 
-**Case A ŌĆö user picks a label (e.g. `INBOX`):** include `config.label_id` in the trigger body (Step 5).
+**Part B — Reconnect (when `needs_reauth` is `true`):**
 
-**Case B ŌĆö user picks "all mail":** omit `config.label_id` entirely. Do not send `null` or `""`.
+1. The user taps "Reconnect" on the account row.
+2. Send this request. `{connection_id}` = that row's `id` from Request #17.
 
-Step 5 ŌĆö Configure Gmail trigger
-
-```
-PUT /api/workflows/42/trigger
-Body (Case A ŌĆö with label):
-{
-  "integration_key": "google.gmail",
-  "trigger_key": "new_email_received",
-  "connection_id": 12,
-  "config": { "label_id": "INBOX" }
-}
-```
-
-```
-PUT /api/workflows/42/trigger
-Body (Case B ŌĆö no label):
-{
-  "integration_key": "google.gmail",
-  "trigger_key": "new_email_received",
-  "connection_id": 12,
-  "config": {}
-}
+```http
+POST {BASE_URL}/api/connections/{connection_id}/reconnect
+Authorization: Bearer {token}
+Accept: application/json
+Content-Type: application/json
+X-Client-Platform: mobile
 ```
 
-Optional trigger filters can be added alongside `label_id` (or alone):
+Body: send `{}` (empty object). The server works out the capability by itself.
 
+3. The response is `{ "connection_id": 7, "redirect_url": "...", "capability": "drive" }`.
+4. Open `redirect_url` in the browser. Same as Part A steps 5–8.
+5. After success, send Request #17 again. The `needs_reauth` flag should now be `false`.
+6. If the reconnect request returns `422` with `no_reconnectable_capability`: show "This account cannot be reconnected. Connect it again." Then run Part A.
+
+### 5.2 Picker — let the user choose a file, form, sheet, or folder
+
+Do this recipe when the user taps "Select" on a Picker field.
+Register this deeplink in the app first: `brooklynai://picker/result`
+
+Before you start, you need three values:
+- `{workflow_id}` — the flow being edited.
+- Node type: `"trigger"` if the field is on the Trigger screen. `"action"` if the field is on a Step screen.
+- Node id: for a trigger, `data.trigger.id` from Request #33. For a step, the step `position` (1, 2, 3...).
+
+**Steps:**
+
+1. Send this request. `resource_type` comes from the catalog field's `picker.resource_type`. Values: `drive_file`, `spreadsheet`, `form`, `folder`.
+
+```http
+POST {BASE_URL}/api/picker/start
+Authorization: Bearer {token}
+Accept: application/json
+Content-Type: application/json
+X-Client-Platform: mobile
 ```
-PUT /api/workflows/42/trigger
-Body (with extra filters):
-{
-  "integration_key": "google.gmail",
-  "trigger_key": "new_email_received",
-  "connection_id": 12,
-  "config": {
-    "label_id": "INBOX",
-    "from": "vip@example.com",
-    "subject": "Invoice paid",
-    "has_attachment": true,
-    "query": "is:unread"
-  }
-}
-```
-
-Step 6 ŌĆö Add Gmail step
-
-Read `catalog.integrations[google.gmail].actions[<action_key>].config` for the
-field list. Two common examples:
-
-Simple reply step:
-
-```
-POST /api/workflows/42/steps
-Body: {
-  "integration_key": "google.gmail",
-  "action_key": "reply_to_email",
-  "connection_id": 12,
-  "config": {
-    "to": "{{ trigger.from }}",
-    "subject": "Re: {{ trigger.subject }}",
-    "body": "<p>Auto-reply</p>",
-    "thread_id": "{{ trigger.thread_id }}"
-  }
-}
-```
-
-Simple archive step:
-
-```
-POST /api/workflows/42/steps
-Body: {
-  "integration_key": "google.gmail",
-  "action_key": "archive",
-  "connection_id": 12,
-  "config": {
-    "message_id": "{{ trigger.message_id }}"
-  }
-}
-```
-
-For a multi-step workflow with inter-step references, see ┬º5.18.
-
-For a workflow that emails Drive links for the incoming email's attachments,
-see ┬º5.21.
-
-Step 7 ŌĆö Activate workflow
-
-```
-POST /api/workflows/42/activate
-```
-
-Expect HTTP 200 with `data.status = "active"`. On HTTP 409, inspect the structured error and adjust. `error: "missing_scopes"` means the connection must be reconnected. `error: "incompatible_trigger"` means the action/trigger pairing is not allowed (see ┬º4.7).
-
-Step 8 ŌĆö Manual execution (optional, for testing)
-
-```
-POST /api/workflows/42/execute
-Body: {
-  "trigger_payload": {
-    "from": "someone@example.com",
-    "subject": "Hello",
-    "message_id": "abc123",
-    "thread_id": "t1",
-    "received_at": "2026-09-25T08:00:00+00:00",
-    "received_at_epoch_ms": 1758787200000,
-    "to": [], "cc": [], "labels": [], "attachment_ids": [],
-    "snippet": "",
-    "body": "",
-    "has_attachment": false,
-    "attachment_count": 0
-  }
-}
-```
-
-Step 9 ŌĆö Poll execution status
-
-```
-GET /api/executions/{execution_id}
-```
-
-Inspect `status` and `steps[].status`.
-
----
-
-## 9. Ownership security test matrix
-
-| Scenario                                    | Expected result                 | Current implementation status |
-| ------------------------------------------- | ------------------------------- | ----------------------------- |
-| User A lists connections                    | Only User A connections         | SAFE                          |
-| User A requests User B connection           | 404                             | SAFE                          |
-| User A deletes User B connection            | 404                             | SAFE                          |
-| User A uses User B connection on trigger    | 404 (upsert) / 409 (activation) | SAFE                          |
-| User A uses User B connection on step       | 404 (create) / 409 (activation) | SAFE                          |
-| User A lists workflows                      | Only User A workflows           | SAFE                          |
-| User A requests User B workflow             | 404                             | SAFE                          |
-| User A updates User B workflow              | 404                             | SAFE                          |
-| User A deletes User B workflow              | 404                             | SAFE                          |
-| User A activates User B workflow            | 404                             | SAFE                          |
-| User A pauses User B workflow               | 404                             | SAFE                          |
-| User A accesses User B execution            | 404                             | SAFE                          |
-| User A runs User B workflow                 | 404                             | SAFE                          |
-| User A upserts User B trigger               | 404                             | SAFE                          |
-| User A upserts User B step                  | 404                             | SAFE                          |
-| User A fetches labels for User B connection | 404                             | SAFE                          |
-
-All of the above are backed by tests already present in the repository. No `UNSAFE` or `UNCLEAR` cells remain.
-
----
-
-## 10. Mobile-ready endpoints
-
-Production-ready today:
-
-- `POST /api/register` ŌĆö provisioning (creates/updates users; no token).
-- `POST /api/login` ŌĆö email/password login returning a Sanctum token.
-- `POST /api/password/forgot` ŌĆö request a password reset code.
-- `POST /api/password/reset` ŌĆö reset the password with a valid code.
-- `GET /api/auth/google/redirect` ŌĆö Google login redirect.
-- `GET /api/auth/google/callback` ŌĆö Google login callback.
-- `POST /api/logout` ŌĆö revoke tokens.
-- `POST /api/account/deactivate` ŌĆö soft-delete account.
-- `GET /api/user` ŌĆö current user.
-- `GET /api/connections` ŌĆö list user connections.
-- `POST /api/connections/google/start` ŌĆö start Google connection OAuth.
-- `GET /api/connections/google/callback` ŌĆö connection OAuth callback.
-- `DELETE /api/connections/{connection}` ŌĆö disconnect.
-- `GET /api/catalog` ŌĆö catalog discovery.
-- `GET /api/gmail/labels` ŌĆö list Gmail labels for a connection.
-- `GET /api/workflows` ŌĆö list workflows.
-- `POST /api/workflows` ŌĆö create workflow.
-- `GET /api/workflows/{id}` ŌĆö show workflow.
-- `PUT /api/workflows/{id}` ŌĆö update workflow.
-- `DELETE /api/workflows/{id}` ŌĆö soft-delete workflow.
-- `POST /api/workflows/{id}/restore` ŌĆö restore workflow.
-- `PUT /api/workflows/{id}/trigger` ŌĆö upsert trigger.
-- `DELETE /api/workflows/{id}/trigger` ŌĆö delete trigger.
-- `POST /api/workflows/{id}/steps` ŌĆö append step.
-- `PUT /api/workflows/{id}/steps/{position}` ŌĆö update step.
-- `DELETE /api/workflows/{id}/steps/{position}` ŌĆö delete step.
-- `POST /api/workflows/{id}/activate` ŌĆö activate.
-- `POST /api/workflows/{id}/pause` ŌĆö pause.
-- `POST /api/workflows/{id}/execute` ŌĆö manual execution.
-- `GET /api/workflows/{id}/executions` ŌĆö list executions.
-- `GET /api/executions/{id}` ŌĆö show execution.
-
-Non-production:
-
-- `POST /api/test/login` ŌĆö dev-only. Must not be reachable in production. See ┬º1.5.
-
-The eleven Gmail actions (`send_email`, `reply_to_email`, `create_draft`,
-`mark_as_read`, `mark_as_unread`, `archive`, `trash`, `add_label`,
-`remove_label`, `create_label`, `send_attachment_links_email`) are not
-standalone HTTP endpoints. They are executed through the generic workflow
-step API (`POST /api/workflows/{id}/steps` with
-`integration_key = "google.gmail"` and the corresponding `action_key`).
-
-The two Gmail triggers (`new_email_received`, `new_email_received_with_attachment`)
-are configured through the generic workflow trigger API
-(`PUT /api/workflows/{id}/trigger` with `integration_key = "google.gmail"`
-and the corresponding `trigger_key`).
-
----
-
-## 11. Deferred functionality Mobile must not depend on
-
-- Email verification flow. Not implemented.
-- Refresh-token / long-lived token policy. Not implemented.
-- Per-device token revocation. Not implemented.
-- Login endpoint rate limiting. Proposed, not yet applied. See ┬º1.7.
-- Environment gating of `/api/test/login`. The endpoint is dev-only by convention but is not environment-gated at the route level. Planned for Phase 9 Security Hardening.
-- `requires_connection` catalog flag. Not implemented.
-- **Catalog-level output schema declaration.** The catalog exposes action inputs only. Output keys are documented in ┬º5.9 of this contract. There is currently no `outputSchema` field in the catalog response ŌĆö mobile must hardcode the output keys from ┬º5.9 for Gmail actions, and must not assume any output keys for Calendar / Sheets / Docs / Analytics.
-- **Catalog-level exposure of `allowedTriggerKeys`.** The action-level trigger restriction is enforced server-side, but the restriction list is not published in the catalog. Mobile must handle the HTTP 409 `incompatible_trigger` response. Proactively hiding incompatible actions in the UI is a UX courtesy, not a correctness requirement.
-- Field metadata for Calendar / Sheets / Docs / Analytics actions. Not implemented.
-- Runtime handlers for Calendar / Sheets / Docs / Analytics workflow step actions. Not implemented.
-- **Gmail attachment byte retrieval for downstream workflow consumption as binary content.** The `new_email_received_with_attachment` trigger materializes attachments into the user's Drive and exposes them via `attachments[].drive_file_id` and `attachments[].web_view_link`. There is **no action** that reads attachment bytes back out of Drive. `send_attachment_links_email` sends links, not bytes.
-- Gmail Push (`users.watch`), Google Pub/Sub, `historyId` cursors. Not implemented.
-- Retry / DLQ infrastructure. Not implemented.
-- Catalog caching / ETag / multi-endpoint catalog. Not implemented.
-- Project-supplied `lang/{locale}/validation.php` overrides. As of this contract version, only the framework default `en` translations are guaranteed. Per-field 422 messages for locales other than `en` fall back to the framework default until project overrides are added.
-- Localization of `TestLoginController` and the Facebook controllers. Their source files were not supplied during the localization pass. They remain English-only. `/api/test/login` is dev-only in any case.
-- Localization of raw business-result `message` strings embedded inside action result payloads.
-- Live end-to-end verification of `send_attachment_links_email` against a real Gmail mailbox.
-
----
-
-## 12. Localization
-
-### 12.1 Supported locales
-
-- `en` ŌĆö English (default, fallback).
-- `ar` ŌĆö Arabic.
-
-Any other value is ignored by the server.
-
-### 12.2 Mechanism
-
-The only client-facing locale mechanism is the standard `Accept-Language`
-request header.
-
-- Regional variants are normalized: `en-US`, `en-GB` ŌĆÆ `en`; `ar-EG`, `ar-SA` ŌĆÆ `ar`.
-- Candidate languages are ordered by their `q` value.
-- Candidates with `q=0` are treated as explicitly unacceptable and skipped.
-- Candidates whose normalized form is not in the supported list are skipped,
-  and the server continues to the next candidate.
-- If no acceptable candidate is present, the server falls back to `en`.
-
-There is **no** `X-Locale` header, **no** `?locale=` query parameter, and
-**no** per-user stored locale (`users.locale` is not read or written). Do not
-send any of these; if sent, they are ignored.
-
-### 12.3 What is localized
-
-Localized (HTTP response body only):
-
-- Top-level `message` fields produced by project controllers in the Identity,
-  Automation, Connections, Execution, and Integrations modules where the
-  string was moved to a translation namespace.
-- Top-level `message` / `error` fields on the root API endpoints whose source
-  controller was supplied during the localization pass:
-    - `GET /api/user` (inline closure in `routes/api.php`)
-    - `POST /api/register` (`UserController::register`)
-    - `POST /api/logout` (`GoogleAuthController::logout`)
-    - `POST /api/account/deactivate` (`GoogleAuthController::deactivateAccount`)
-    - `GET /api/auth/google/callback` catch-block `error` string
-  These reuse the `identity::messages.*` namespace.
-- All `label` and `description` strings inside the `GET /api/catalog`
-  response, for every integration, action, trigger, and config field.
-- The `message` field on the two password reset endpoints (`/api/password/forgot`,
-  `/api/password/reset`) and the body of the OTP email.
-- The `message` field on `409 incompatible_trigger` responses.
-
-NOT localized (remains English, by design):
-
-- `execution_steps.error_message` and `executions.error_message` ŌĆö internal
-  diagnostics; remain English in the database and in every API response.
-- Raw provider / business-result `message` strings returned inside action
-  result payloads.
-- Every `$e->getMessage()` diagnostic payload, Google exception message,
-  `trace`, `file`, and `line` field.
-- The 401 body `{ "message": "Unauthenticated." }` emitted by Laravel's
-  authentication middleware. Treat HTTP 401 as a state code; do not depend
-  on the message text.
-- The top-level `message` on a 422 response (`"The given data was invalid."`),
-  which is emitted by Laravel's exception handler. Read per-field messages
-  from `errors`, not from `message`.
-- Machine-readable identifiers, always: `integration_key`, `action_key`,
-  `trigger_key`, `provider_key`, field `key`, field `type`, `capability`,
-  `strategy`, `operation_id`, connection `status`, workflow `status`,
-  execution `status`, step `status`, capability error codes on `error`
-  (including `incompatible_trigger`), the `allowed_trigger_keys` array on the
-  `incompatible_trigger` context, the `error` query parameter on the OAuth
-  callback, and the `error` field on each attachment entry inside
-  `trigger.attachments`.
-- User-supplied data (workflow names, email subjects, etc.).
-
-### 12.4 Catalog
-
-The catalog's human-readable strings (`name`, `description`, action `label`
-and `description`, trigger `label` and `description`, field `label` and
-`description`) are resolved server-side using the request locale. The client
-receives translated text, not translation keys. The catalog **JSON shape**,
-identifier values, `capability` values, `strategy` values, field types,
-`required` flags, `default` values, `options`, and `options_source` are
-byte-identical across locales. Only the human-readable string values change.
-
-### 12.5 Validation errors
-
-The per-field messages inside a 422 response's `errors` object are localized
-when the corresponding `lang/{locale}/validation.php` file exists. At the
-time of this contract version, only the framework's built-in `en`
-translations are guaranteed to resolve; project-supplied overrides for
-individual locales may be absent. Mobile must treat HTTP 422 as a
-validation-state code and read the per-field messages from `errors`.
-Do not depend on the top-level `message` text.
-
-Example envelope under `Accept-Language: ar` with project Arabic validation
-files installed:
 
 ```json
-{
-    "message": "The given data was invalid.",
-    "errors": { "email": ["žŁ┘é┘ä ž¦┘äž©ž▒┘Ŗž» ž¦┘äžź┘ä┘āž¬ž▒┘ł┘å┘Ŗ ┘ģžĘ┘ä┘łž©."] }
-}
+{ "resource_type": "form" }
 ```
 
-### 12.6 What does not change across locales
+2. If the response is `409` with `drive_connection_required`: the user has no Drive connection yet. Show: "Connect your Google Drive first." Run recipe 5.1 with capability `drive`. Then start this recipe again from step 1.
+3. On success, the response is `{ "picker_url": "...", "resource_type": "form", "expires_at": "..." }`. The session lives 300 seconds (5 minutes). Move fast.
+4. Open `picker_url` in the system browser or Custom Tab. This is Google's page. The user picks a file there.
+5. Google sends the user to the server. The server sends the user back to your app:
+   - Success: `brooklynai://picker/result?status=success&ticket=<ticket>`
+   - Failure: `brooklynai://picker/result?status=failed&error=<code>`
+6. If `status` is `failed`, show the message for the `error` code and stop:
+   - `picker_cancelled` → "Selection cancelled."
+   - `file_not_accessible` → "That file cannot be accessed. Pick another file."
+   - `wrong_resource_type` → "That is the wrong kind of file for this field."
+   - `oauth_exchange_failed` → "Google sign-in failed. Please try again."
+   - `internal_error` → "Something went wrong. Please try again."
+7. If `status` is `success`, read `ticket` from the deeplink. Send this request within 300 seconds:
 
-The following are identical regardless of `Accept-Language`:
+```http
+POST {BASE_URL}/api/picker/attach
+Authorization: Bearer {token}
+Accept: application/json
+Content-Type: application/json
+```
 
-- All endpoint paths.
-- All HTTP status codes.
-- All response envelope shapes (`{ message }`, `{ message, data }`,
-  `{ message, errors }`, `{ error }`, `{ error, context }`).
-- All identifier values listed in ┬º12.3.
-- All capability error codes and their `context` payload keys, including
-  `incompatible_trigger` and its `allowed_trigger_keys` list.
-- All OAuth query-parameter names and error codes.
-- All `Accept-Language`-insensitive data payloads (`data.*`).
+```json
+{ "ticket": "<ticket from deeplink>", "workflow_id": 12, "node_type": "trigger", "node_id": 5 }
+```
 
-### 12.7 Recommended mobile behavior
+8. On success, the response contains `resource.id` and `resource.name` and `config_key`.
+   - Show `resource.name` as the field's text.
+   - The server already saved `resource.id` into the node's config. You do not send it again.
+   - Still tap Save on the config screen afterwards, to save the other fields.
+9. To change the file later: run this whole recipe again for the same node. The new file replaces the old one.
+10. To clear a file: save the node config without that field key (Request #35 or #38). There is no "detach" request.
 
-- Rely on the platform HTTP client's default `Accept-Language` header.
-  No additional client work is required to receive a localized response.
-- Detect error classes by HTTP status code and by structured fields
-  (`errors.<field>`, `error`, `context.error`) ŌĆö not by the top-level
-  `message` string.
-- Do not send `X-Locale`, `?locale=`, or any stored locale preference.
+**Attach errors — what to show:**
+
+| Status / code | Show this |
+|---|---|
+| `410` `picker_ticket_expired` or `picker_ticket_consumed` | "The selection expired. Please pick the file again." Start the recipe again. |
+| `404` `picker_ticket_not_found` | "The selection was lost. Please pick the file again." |
+| `422` `file_not_accessible` | "That file cannot be accessed. Pick another file." |
+| `422` `wrong_resource_type` | "That is the wrong kind of file for this field." |
+| `403` `workflow_not_owned` | "This flow is not available." Go to Flows list. |
+| `429` | "Too many attempts. Please wait and try again." |
+
+Good news: a failed attach does not destroy the ticket (except expiry). If attach fails with `422`, the user can pick again; run the recipe from step 1 to get a fresh ticket anyway. Simpler and safe.
+
+Never call Request #28 (redeem) in this flow. It destroys the ticket. Attach needs the ticket alive.
+
+### 5.3 Test a flow
+
+1. The user taps "Test" in the Editor.
+2. Open Screen 12. Default choice: "Sample data".
+3. The user taps "Preview". Send Request #47.
+4. Show the preview. Read every warning. Fix problems before running.
+5. The user taps "Run test".
+   - If the mode is Latest: show the warning dialog first (Screen 12). Latest uses the newest real event. Running it really sends the email and writes the file again. That duplicates real work.
+   - Sample mode is always safe. It uses made-up data.
+6. Send Request #48.
+7. Show the result like Screen 14.
+8. Test runs never disturb automatic polling. Draft and paused flows can be tested.
+
+### 5.4 Token expired / account needs reconnect
+
+**Token expired (any request returns `401`):**
+1. Delete the saved token.
+2. Go to the Login screen.
+3. Show: "Your session expired. Please log in again."
+There is no refresh-token request for the app login. The user logs in again.
+
+**Google account needs reconnect:**
+- When a connection has `needs_reauth: true`, show a red "Reconnect" button on its row.
+- Do not let the user save a trigger or step using that connection. Show: "Reconnect this account first."
+- Reconnect with recipe 5.1 Part B.
+- Note: an expired Google access token is normal. The server refreshes it alone. Only `needs_reauth: true` means action is needed.
+
+### 5.5 Run a flow manually (without test data)
+
+Use this when the user taps a "Run now" action outside the Test screen.
+1. Send Request #46 with body `{}`.
+2. The run happens immediately. The response is the finished execution.
+3. Show it like Screen 14.
+4. If the response is `409`: the flow is paused, or another run is in progress. Show: "This flow cannot run right now."
+5. Draft flows CAN run. Paused flows CANNOT. Test runs (5.3) work for both.
 
 ---
 
-## 13. Password Reset (Forgot Password)
+## 6. Things that will break if you do them wrong
 
-### 13.1 Overview
+1. **Forgetting `X-Client-Platform: mobile`** on connect, reconnect, or picker start. Result: Google redirects to a web page. The user never returns to the app. Check this header first when "connect does nothing".
+2. **Running a Latest test.** It re-sends a real email to a real person and writes a duplicate row and file. Latest is for Preview. Run Sample instead.
+3. **Letting the user pick Docs, Calendar, or Analytics actions.** They have no backend handlers. Hide every catalog node where `executable` is `false`. Analytics must also be hidden today (its flag is wrong; the backend team will fix it).
+4. **Trusting HTTP 200 from Picker.** Always read the body `status` and the deeplink `status`. `200` + `"failed"` means failed.
+5. **Inserting `{{ trigger }}` alone.** It is invalid. Only insert full paths from the variables list, like `{{ trigger.output.email }}`. Always insert via the "Pick a value" button. Never let the user type `{{ }}` by hand if you can avoid it.
+6. **Putting object/array variables inside text.** Example: `{{ trigger.answers }}` inside an email body. It saves fine, then fails during the run. Grey those rows out in the picker.
+7. **Assuming an optional variable always has a value.** `trigger.output.email` can be empty. If a Gmail `to` field is only that variable, the send fails. Show the "may be empty" warning.
+8. **Promising Gmail inbox features.** The backend scope is send-only. No reading email. No labels. Fix any app text that says "receive" or "manage" emails.
+9. **Offering "Manual" as a trigger.** No such trigger exists. "Manual" in History comes from `trigger_source`. The trigger list comes only from the catalog.
+10. **Hardcoding apps, triggers, actions, or fields.** Everything renders from Request #16 (catalog). If the backend adds an app, your app must show it with no app update.
+11. **Renumbering steps after delete.** The backend leaves gaps on purpose. Show steps in `position` order. Gaps are fine.
+12. **Sending `[]` for an empty config.** Send `{}`. `[]` fails validation.
+13. **Calling Picker redeem before attach.** Redeem destroys the ticket. Attach then fails. In workflow flows, attach only.
+14. **Expecting instant automatic runs.** Poll triggers check about every 5 minutes. A new form response can wait up to ~5 minutes before the flow runs. Show "Waiting for the next check" states honestly. Do not show a spinner forever; refresh History on pull-down.
+15. **Showing raw error codes to the user.** Codes like `oauth_exchange_failed` are for you. The user sees the plain messages in this file.
+16. **Building a global History screen.** There is no "all executions" endpoint. History is always inside one flow.
+17. **Adding a "Delete forever" button.** Deleted flows can only be restored. No permanent delete exists.
+18. **Adding social login buttons.** Google login returns to a web page, not the app. Facebook link returns JSON, not a deeplink. Email + password only, until the backend team ships mobile returns.
+19. **Treating a `404` as a crash.** Another user's item and a deleted item both return `404` on purpose. Show "Not found" and reload the list.
+20. **Ignoring `Retry-After` on `429`.** Wait the full seconds. Hammering the login endpoint locks the user out longer.
 
-Two public endpoints support password reset via email OTP:
-
-```
-POST /api/password/forgot    ŌĆö request a reset code
-POST /api/password/reset     ŌĆö verify the code and set a new password
-```
-
-Both endpoints are public (no authentication required). Both return generic
-responses to prevent email enumeration.
-
-### 13.2 Request reset
-
-```
-POST /api/password/forgot
-Body: { "email": "user@example.com" }
-```
-
-Response (HTTP 200):
-
-```json
-{ "message": "If that email exists, we've sent a reset code." }
-```
-
-Behavior:
-
-- If the email matches an existing, non-soft-deleted user, the server
-  generates a 6-digit code and emails it to that address. The code expires
-  in 15 minutes.
-- If the email does not match any user, the response is identical, but no
-  email is sent.
-- The same response is returned in both cases. Mobile must not attempt to
-  distinguish.
-
-Rate limits:
-
-- 5 requests per email address per hour.
-- 20 requests per IP address per hour.
-
-Exceeded limits ŌĆÆ HTTP 429 `{ "message": "Too many requests. Please try again later." }`
-with a `Retry-After` header.
-
-The `message` value localizes when the request carries `Accept-Language: ar` ŌĆö see ┬º12.
-
-### 13.3 Reset password
-
-```
-POST /api/password/reset
-Body: {
-  "email": "user@example.com",
-  "code": "123456",
-  "password": "new-password"
-}
-```
-
-- `email` ŌĆö required, valid email.
-- `code` ŌĆö required, string, 4ŌĆō10 characters (default 6).
-- `password` ŌĆö required, string, minimum 6 characters.
-
-Success (HTTP 200):
-
-```json
-{
-    "message": "Password reset successful. Please log in with your new password."
-}
-```
-
-Failure (HTTP 422):
-
-```json
-{ "message": "The reset code is invalid or has expired." }
-```
-
-Returned for every failure mode:
-
-- No OTP issued for this email.
-- OTP already used.
-- OTP expired (15-minute TTL).
-- Attempts exhausted (5 wrong codes).
-- Code mismatch.
-
-Mobile must show a single generic message to the user.
-
-Rate limits:
-
-- 20 requests per email address per hour.
-- 60 requests per IP address per hour.
-
-Exceeded limits ŌĆÆ HTTP 429 with `Retry-After`.
-
-Behavior on success:
-
-- The user's password is updated.
-- All active Sanctum tokens for that user are revoked. The user must log in
-  again with the new password.
-
-The `message` value localizes when the request carries `Accept-Language: ar` ŌĆö see ┬º12.
-
-### 13.4 Security notes
-
-- The reset code is a 6-digit numeric OTP, uniformly random, no leading zero.
-- Only a bcrypt hash of the code is stored. The plain code is never persisted.
-- The code is single-use. Once consumed successfully, it cannot be reused.
-- Issuing a new code invalidates any previously issued code for the same email.
-- Wrong-code attempts increment an attempts counter on the code. After 5
-  failed attempts, the code is rejected even if the correct code is later
-  supplied. A new code must be requested.
-- On password reset, all existing sessions (Sanctum tokens) for the user are
-  revoked. This is a safety measure against compromised sessions.
-- Email enumeration is mitigated by returning an identical response to both
-  known and unknown email addresses.
-
-### 13.5 What the OTP email contains
-
-The reset email is a project-owned Blade template rendered by Laravel. It contains:
-
-- A greeting with the user's name.
-- The 6-digit code.
-- A note that the code expires in 15 minutes.
-- A note that the user can ignore the email if they did not request it.
-
-The email is sent in the request locale, resolved from the `Accept-Language`
-header (see ┬º12). The email body text is localized via `identity::messages.*`.
-
-### 13.6 Production requirements
-
-- `MAIL_MAILER` must be configured to a real mailer (SMTP, SES, Postmark, etc.).
-  The default `log` driver writes emails to `storage/logs/laravel.log` and
-  delivers nothing. Anyone with log access can read OTP codes.
-- `MAIL_FROM_ADDRESS` and `MAIL_FROM_NAME` must be configured.
-- The `password_reset_otps` table must be migrated.
 
 ---
 
-## 14. Final answers
+## 7. Your current screens are missing these — build them
 
-**Q: Are Connections, Workflows, Triggers, Steps, and Executions isolated per authenticated user, or is there any cross-user mixing?**
+The screenshots were built against an older API version.
+Tick each item as you build it.
 
-A: Fully isolated. Every read/write goes through a user-scoped repository method. Cross-user access returns HTTP 404 consistently. No cross-user mixing was found in the code or in any test.
+- [ ] **Validate button + error list** in the Editor. Uses Request #43. Show errors like Screen 11. Disable Activate until valid.
+- [ ] **Activate / Pause buttons** in the Editor. Use Requests #44 / #45. Badge follows `status`.
+- [ ] **Test preview screen** with mode picker (Latest / Sample / Custom) + warnings + Run button. Uses Requests #47 / #48. Latest shows the duplicate warning dialog.
+- [ ] **"Pick a value" button** on every text/email field in Step config. Uses Request #42. Inserts `{{ path }}`. Optional rows say "may be empty". Object/array rows are greyed out.
+- [ ] **Picker "Select" buttons** on resource fields (form, spreadsheet, folder, file). Use recipe 5.2. Register deeplink `brooklynai://picker/result`.
+- [ ] **Connection deeplink handling**: register `brooklynai://connections/google`. On return, reload Request #17.
+- [ ] **Capability chips** on account rows (Gmail / Drive / Sheets / Forms from `capabilities`).
+- [ ] **Reconnect button + red warning** when `needs_reauth` is `true`. Uses Request #21.
+- [ ] **Hide Docs, Calendar, Analytics** programs and actions (catalog `executable: false`; Analytics hidden until backend confirms). On `409 not_implemented`, reload catalog and hide the item.
+- [ ] **Gmail step fields**: add CC, BCC, and an HTML switch. Uses Request #38 `config` keys `cc`, `bcc`, `is_html`.
+- [ ] **Trigger interval picker**: 5 min / 10 min / 1 hour / 1 day → `interval_minutes` 5 / 10 / 60 / 1440 (Request #35).
+- [ ] **Execution step cards**: expandable Input / Output / Error per step (Request #50 `steps[]`). Gmail output shows `sent` and `message_id`.
+- [ ] **Deleted screen wiring**: list with `?trashed=true`, Restore button (Request #41). No "delete forever".
+- [ ] **Fix Gmail row copy**: change "Send, receive, and manage emails" to "Send emails through Google Gmail."
+- [ ] **History labels from `trigger_source`**: Manual / Test / Automatic / Scheduled. Never offer "Manual" as a trigger.
+- [ ] **Remove any test-login shortcut** and handle login `429` with a countdown (Rule 9).
+- [ ] **Connection dropdowns filtered by capability**: a Gmail step only lists connections whose `capabilities` contains `gmail`, and so on.
+- [ ] **Empty-Picker-field guard**: a required Picker field left empty must block Save with "Please select a file first." (Validate also catches it, but block early.)
+- [ ] **Profile screen**: name/email (Request #3), Log out (Request #4), Deactivate (Request #5) with confirm dialog.
 
-**Q: Does the current login/token flow correctly identify different users, or does the master-password test login map users to the same identity?**
+---
 
-A: Both `POST /api/login` (email/password) and the production Google OAuth flow correctly identify different users, each issuing a distinct Sanctum token per user. The master-password test login also issues a per-user token but does not verify the user's own password and must be treated as dev-only.
+## 8. Before you say done — final checklist
 
-**Q: Which login methods are available to the mobile client today?**
+Go screen by screen. Every box must be ticked.
 
-A: Three:
+**Login / Register / Password**
+- [ ] Login sends Request #2 and saves `data.token`.
+- [ ] Wrong password shows "Wrong email or password."
+- [ ] `429` disables the button for `Retry-After` seconds.
+- [ ] Register sends Request #1, then Request #2 automatically.
+- [ ] Forgot sends Request #6; Reset sends Request #7; success goes to Login.
+- [ ] No Google/Facebook login buttons anywhere.
 
-- Production Google OAuth (`/api/auth/google/redirect` + callback).
-- Production email/password login (`POST /api/login`) ŌĆö for users who have a password set via the provisioning flow (`POST /api/register`) or another path.
-- Dev-only `/api/test/login` for local development.
+**Flows list**
+- [ ] Screen load sends Requests #31, #16, #17.
+- [ ] Total = item count. Active badge = count of `status == "active"`.
+- [ ] Create button opens Screen 7. Create sends Request #32 and opens the Editor.
+- [ ] Trash asks for confirm, sends Request #40, reloads the list.
+- [ ] Play icon opens Editor + Test flow. It does not run anything directly.
+- [ ] Deleted pill opens Screen 6 (`?trashed=true`). Restore sends Request #41.
+- [ ] Globe icon sends nothing.
 
-All three return a Sanctum bearer token, which the mobile client uses identically. Password reset (`/api/password/forgot` + `/api/password/reset`) is a separate recovery flow ŌĆö it does not issue a token; the user logs in again with the new password.
+**Connect Google**
+- [ ] Gmail row sends Request #19 with `capability: "gmail"` AND `X-Client-Platform: mobile`.
+- [ ] Drive row sends Request #19 with `capability: "drive"` AND the mobile header.
+- [ ] `redirect_url` opens in browser/Custom Tab.
+- [ ] Deeplink `brooklynai://connections/google?status=success` reloads Request #17.
+- [ ] Account rows show email + capability chips.
+- [ ] `needs_reauth: true` shows Reconnect → Request #21 with mobile header.
+- [ ] Docs/Calendar/Analytics are hidden or "Coming soon".
+- [ ] Gmail row text says send-only.
 
-**Q: Can a workflow have multiple steps that reference each other?**
+**Editor**
+- [ ] Screen load sends Requests #33 and #27.
+- [ ] Trigger card opens Screen 9. Save sends Request #35.
+- [ ] Picker fields use recipe 5.2 (Requests #23 → deeplink → #26). File name shows after attach.
+- [ ] Add action sends Request #37, then opens Step config.
+- [ ] Step Save sends Request #38 with ALL fields.
+- [ ] "Pick a value" sends Request #42 and inserts `{{ path }}`.
+- [ ] Optional variables show "may be empty". Object/array rows are disabled.
+- [ ] Validate sends Request #43 and shows Screen 11.
+- [ ] Activate sends Request #44 only when valid. Pause sends Request #45.
+- [ ] Delete step sends Request #39. Position gaps are shown as-is.
 
-A: Yes. Steps can reference an earlier step's output via `{{ steps.N.output.<key> }}`, where `N` is the 1-based position of an earlier step in the same workflow. The referenced `<key>` must be one of the keys that the earlier step's action actually returns. The verified output keys for all Gmail actions are listed in ┬º5.9. A full worked example is in ┬º5.18. Whole-template resolution preserves the resolved value's type (including arrays); invalid or future-step references fail the step at runtime with a descriptive `error_message`.
+**Test**
+- [ ] Test opens Screen 12. Preview sends Request #47 before any run.
+- [ ] Warnings are shown. `resolved_config: null` disables Run.
+- [ ] Latest mode shows the duplicate warning dialog before Request #48.
+- [ ] Run result shows like Screen 14.
 
-**Q: Does the API support Arabic and English responses?**
+**History / Execution**
+- [ ] History sends Request #49. Titles come from `trigger_source`. Badges come from `status`.
+- [ ] Duration is computed on device. No duration field is read from the API.
+- [ ] Detail sends Request #50. Trigger card shows payload or "No data".
+- [ ] Step cards expand: Input, Output, Error.
+- [ ] Running executions re-poll every 3 seconds, max 20 times.
 
-A: Yes. Every user-facing `message`/`error` field produced by project controllers localizes based on the standard `Accept-Language` request header, as do all catalog `label`/`description` values. Machine-readable identifiers, HTTP status codes, and response envelope shapes are identical across locales. Execution diagnostics, raw provider messages, and Laravel-emitted framework strings (401 body, 422 top-level message) remain English. Full details in ┬º12.
+**Errors everywhere**
+- [ ] Any `401` → delete token → Login → "Your session expired. Please log in again."
+- [ ] Any `429` → wait `Retry-After` seconds → "Too many attempts. Please wait and try again."
+- [ ] Any `422` → field messages under fields.
+- [ ] Any `409 not_implemented` → "This feature is not available yet." + reload catalog.
+- [ ] No internet → "No connection. Check your internet and tap Retry." + Retry button.
+- [ ] No raw error codes are ever shown to the user.
 
-**Q: Does the Gmail attachment trigger require Drive access on the Google connection?**
+**Final checks**
+- [ ] No hardcoded app/trigger/action/field lists. Everything renders from Request #16.
+- [ ] No ID is typed by hand anywhere. Every ID comes from a response.
+- [ ] `X-Client-Platform: mobile` is present on Requests #19, #21, #23.
+- [ ] Empty configs send `{}`, never `[]`.
+- [ ] Requests #80, #81, #82 are never called.
 
-A: Yes. `new_email_received_with_attachment` requires the Google connection to hold `https://www.googleapis.com/auth/drive.file` in addition to the Gmail scopes. Activation fails with HTTP 409 `{ "error": "missing_scopes", "context": { "missing_scopes": [".../drive.file"] } }` if the Drive scope is absent. At runtime, if the scope is missing, the polling strategy skips the workflow with reason `drive_connection_required` without advancing the cursor. See ┬º5.20.
-
-**Q: Can an action be restricted to a specific trigger?**
-
-A: Yes. The server declares a `allowedTriggerKeys` list on some actions. When a workflow pairs a restricted action with a trigger outside that list, the workflow API rejects the operation with HTTP 409 `error: "incompatible_trigger"` at every write path and at activation. The list is not exposed in the catalog; mobile must handle the 409. The only restricted action today is `send_attachment_links_email` (see ┬º5.21). All other actions are unrestricted. See ┬º4.7.
-
-**Q: Can the Mobile Developer start integrating tomorrow?**
-
-A: Yes. Use `/api/login` for users who have email/password credentials, or the Google OAuth flow for users who sign in with Google. Every endpoint needed to build the automation UI is present, authenticated, and owner-scoped. The Catalog uses the same canonical identifiers as the Workflow API, so no client-side mapping layer is required. See ┬º5.7 for the one config-handling pitfall (`label_id`) that must be handled correctly on the mobile side. See ┬º3.5 for the Gmail/Drive reconnect requirement. See ┬º4.7 for the trigger–action compatibility rule. See ┬º5.9 for the verified output keys per Gmail action, ┬º5.17 and ┬º5.18 for how to build multi-step workflows with `{{ steps.N.output.* }}` references, ┬º5.20 for the attachment trigger, ┬º5.21 for the attachment links email action, ┬º12 for localization, and ┬º13 for the password reset contract.
-
-
-# 15. Hosted Google Drive Picker
-
-## 15.1 Overview
-The Hosted Google Drive Picker allows authenticated BrooklynAI users to select a Google Drive file and return a short-lived, single-use ticket to the mobile application.
-
-The hosted web page is used for web clients. Mobile clients receive a Google OAuth authorization URL through `picker_url`.
-
-## 15.2 Start Picker
-`POST /api/picker/start`
-
-Authentication: Sanctum.
-
-Mobile clients identify themselves using:
-`X-Client-Platform: mobile`
-
-Successful response includes:
-- `picker_url`
-- `expires_at`
-
-If a persistent Google Drive connection with `drive.file` capability is required but unavailable, the endpoint returns HTTP 409:
-- `error: drive_connection_required`
-- `start_url: /api/connections/google/start?capability=drive`
-
-## 15.3 Complete Picker
-`POST /api/picker/complete`
-
-This endpoint uses `VerifyPickerCompleteOrigin` middleware and does not require Sanctum authentication.
-
-Request fields:
-- `state`
-- `file_id` or `error`
-
-A successful completion returns HTTP 200 with:
-- `status: ok`
-- `ticket`
-- `file`: `file_id`, `name`, `mime_type`, `web_view_link`, `expires_at`
-
-Invalid or expired sessions return HTTP 410. Provider cancellation and inaccessible files return a failed result. Ticket creation failures return HTTP 422.
-
-## 15.4 Redeem Ticket
-`POST /api/picker/redeem`
-
-Authentication: Sanctum.
-
-Request:
-- `ticket`
-
-Successful response includes:
-- `status: ok`
-- `file`: `file_id`, `name`, `mime_type`, `web_view_link`
-
-Possible errors:
-- `picker_ticket_not_found` — HTTP 404
-- `picker_ticket_not_owned` — HTTP 404
-- `picker_ticket_consumed` — HTTP 410
-- `picker_ticket_expired` — HTTP 410
-
-Other Picker errors return HTTP 422.
-
-## 15.5 Mobile OAuth Callback
-`GET /api/picker/mobile/callback`
-
-This endpoint does not use Sanctum. It validates and consumes the Picker session state, exchanges the OAuth authorization code transiently, and verifies the selected file through the user's persistent Google Drive connection.
-
-The callback accepts `state`, `code`, and `picked_file_ids`. When multiple file IDs are supplied, the first selected ID is used.
-
-On success, the backend creates the Picker ticket and mobile return record in a database transaction, then redirects to:
-`/picker/mobile/return?rt=<rawReturnToken>`
-
-## 15.6 Mobile Return
-`GET /picker/mobile/return`
-
-The endpoint consumes the short-lived, single-use return token and redirects to the mobile deep link.
-
-Success:
-`brooklynai://picker/result?status=success&ticket=<rawTicket>`
-
-Failure:
-`brooklynai://picker/result?status=failed&error=<errorCode>`
-
-The `rt` token is sent only to the backend return endpoint and is not included in the mobile deep link.
-
-## 15.7 Hosted Picker
-`GET /picker/hosted`
-
-This is the web-hosted Picker page. Mobile clients use the Google OAuth authorization URL returned in `picker_url` instead.
-
-## 15.8 Token Lifetimes
-- Picker session: 300 seconds
-- Picker ticket: 300 seconds
-- Mobile return token: 60 seconds
-
-The database stores SHA-256 hashes of session nonces, tickets, and return tokens. The raw ticket stored in the mobile return record is encrypted and hidden from normal model serialization.
-
-## 15.9 Security Guarantees
-- Selected files are verified server-side using the user's persistent Google Drive connection before issuing a ticket.
-- Tickets are bound to their owner.
-- Ticket redemption is single-use and performed atomically.
-- OAuth tokens used during the mobile callback are transient and are not persisted.
+When every box is ticked, the app matches this guide.

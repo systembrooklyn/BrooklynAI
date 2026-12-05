@@ -14,6 +14,7 @@ class PickerTicketModel extends Model
         'file_id',
         'name',
         'mime_type',
+        'resource_type',
         'web_view_link',
         'consumed_at',
         'expires_at',

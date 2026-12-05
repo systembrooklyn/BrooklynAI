@@ -25,7 +25,10 @@ class ConnectionsServiceProvider extends ServiceProvider
         $this->app->bind(ConnectionRepository::class, EloquentConnectionRepository::class);
         $this->app->bind(OAuthStateRepository::class, EloquentOAuthStateRepository::class);
         $this->app->bind(OAuthGateway::class, GoogleOAuthClient::class);
-        $this->app->bind(GoogleCredentialsResolver::class, GoogleCredentialResolver::class);
+        // Scoped (one instance per request/job) so the resolver's
+        // per-request credential memo is shared by every handler in
+        // the same execution, and discarded before the next one.
+        $this->app->scoped(GoogleCredentialsResolver::class, GoogleCredentialResolver::class);
     }
 
     public function boot(): void

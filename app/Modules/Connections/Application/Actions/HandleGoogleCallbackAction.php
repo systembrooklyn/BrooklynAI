@@ -9,6 +9,7 @@ use App\Modules\Connections\Core\Repositories\ConnectionRepository;
 use App\Modules\Connections\Core\Repositories\OAuthStateRepository;
 use App\Modules\Connections\Core\ValueObjects\ConnectionCredentials;
 use App\Modules\Connections\Core\ValueObjects\ConnectionStatus;
+use App\Modules\Integrations\Application\Services\CapabilityScopeMap;
 use DateTimeImmutable;
 
 final class HandleGoogleCallbackAction
@@ -21,6 +22,7 @@ final class HandleGoogleCallbackAction
         private readonly OAuthStateRepository $states,
         private readonly ConnectionRepository $connections,
         private readonly OAuthGateway $oauth,
+        private readonly CapabilityScopeMap $capabilities,
     ) {}
 
     public function execute(string $code, string $rawState): Connection
@@ -59,6 +61,26 @@ final class HandleGoogleCallbackAction
         if (! empty(array_diff(self::REQUIRED_SCOPES, $grantedScopes))) {
             throw OAuthException::scopeInvalid();
         }
+
+        // Save only allowlisted scopes. The token can carry scopes the
+        // account granted this OAuth client before the allowlist
+        // existed (e.g. gmail.readonly); capabilities are derived
+        // from the saved scopes, so a stray granted scope must never
+        // be saved or claimed. The start action re-requests the
+        // account's allowlisted scopes together with any new
+        // capability (incremental authorization), so the filtered
+        // granted set is the union — connecting Gmail no longer
+        // erases drive.file from the row.
+        $allowedScopes = array_merge(
+            self::REQUIRED_SCOPES,
+            [
+                'https://www.googleapis.com/auth/userinfo.email',
+                'https://www.googleapis.com/auth/userinfo.profile',
+            ],
+            $this->capabilities->allowedApiScopes(),
+        );
+
+        $grantedScopes = array_values(array_intersect($grantedScopes, $allowedScopes));
 
         $sub = $access['external_account_id'] ?? null;
         if (! is_string($sub) || $sub === '') {

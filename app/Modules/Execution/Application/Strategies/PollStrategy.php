@@ -8,18 +8,12 @@ use App\Modules\Execution\Application\Contracts\TriggerStrategy;
 use App\Modules\Execution\Application\DTOs\StrategyResult;
 use DateTimeImmutable;
 
-/**
- * Phase 3: dispatches poll-strategy triggers by integration_key.
- *
- * Gmail polling remains disabled in Phase 1 per the master plan. The
- * GmailPollStrategy class exists and is preserved, but is intentionally
- * NOT instantiated or delegated to here. When Gmail polling is re-enabled
- * in a future phase, this wrapper should be extended to delegate to it.
- */
 final class PollStrategy implements TriggerStrategy
 {
     public function __construct(
         private readonly GoogleDriveChangePollStrategy $drive,
+        private readonly GoogleSheetsPollStrategy $sheets,
+        private readonly GoogleFormsResponsePollStrategy $forms,
     ) {}
 
     public function strategyKey(): string
@@ -34,6 +28,8 @@ final class PollStrategy implements TriggerStrategy
     ): StrategyResult {
         return match ($trigger->integrationKey) {
             'google.drive' => $this->drive->process($workflow, $trigger, $now),
+            'google.sheets' => $this->sheets->process($workflow, $trigger, $now),
+            'google.forms' => $this->forms->process($workflow, $trigger, $now),
             default => StrategyResult::skipped('unsupported_poll_integration'),
         };
     }

@@ -9,6 +9,7 @@ use App\Modules\Integrations\Infrastructure\Google\GoogleAnalyticsIntegration;
 use App\Modules\Integrations\Infrastructure\Google\GoogleCalendarIntegration;
 use App\Modules\Integrations\Infrastructure\Google\GoogleDocsIntegration;
 use App\Modules\Integrations\Infrastructure\Google\GoogleDriveIntegration;
+use App\Modules\Integrations\Infrastructure\Google\GoogleFormsIntegration;
 use App\Modules\Integrations\Infrastructure\Google\GoogleSheetsIntegration;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -26,6 +27,7 @@ class IntegrationsServiceProvider extends ServiceProvider
                 new GoogleCalendarIntegration,
                 new GoogleSheetsIntegration,
                 new GoogleDriveIntegration,
+                new GoogleFormsIntegration,
                 new GoogleDocsIntegration,
                 new GoogleAnalyticsIntegration,
             ]);

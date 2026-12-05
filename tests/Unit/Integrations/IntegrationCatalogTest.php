@@ -14,6 +14,7 @@ use App\Modules\Integrations\Infrastructure\Google\GoogleAnalyticsIntegration;
 use App\Modules\Integrations\Infrastructure\Google\GoogleCalendarIntegration;
 use App\Modules\Integrations\Infrastructure\Google\GoogleDocsIntegration;
 use App\Modules\Integrations\Infrastructure\Google\GoogleDriveIntegration;
+use App\Modules\Integrations\Infrastructure\Google\GoogleFormsIntegration;
 use App\Modules\Integrations\Infrastructure\Google\GoogleSheetsIntegration;
 use PHPUnit\Framework\TestCase;
 
@@ -62,6 +63,7 @@ class IntegrationCatalogTest extends TestCase
             new GoogleCalendarIntegration,
             new GoogleSheetsIntegration,
             new GoogleDriveIntegration,
+            new GoogleFormsIntegration,
             new GoogleDocsIntegration,
             new GoogleAnalyticsIntegration,
         ]);
@@ -71,6 +73,7 @@ class IntegrationCatalogTest extends TestCase
             'google.calendar',
             'google.sheets',
             'google.drive',
+            'google.forms',
             'google.docs',
             'google.analytics',
         ];
@@ -79,7 +82,7 @@ class IntegrationCatalogTest extends TestCase
             $this->assertTrue($catalog->has($key), "Expected {$key} to be registered.");
         }
 
-        $this->assertCount(6, $catalog->all());
+        $this->assertCount(7, $catalog->all());
     }
 
     /**
@@ -145,7 +148,7 @@ class IntegrationCatalogTest extends TestCase
         };
     }
 
-    public function test_drive_exposes_fourteen_actions_and_three_triggers(): void
+    public function test_drive_exposes_fourteen_actions_and_four_triggers(): void
     {
         $catalog = new IntegrationCatalog([new \App\Modules\Integrations\Infrastructure\Google\GoogleDriveIntegration]);
         $drive = $catalog->require('google.drive');
@@ -173,7 +176,7 @@ class IntegrationCatalogTest extends TestCase
 
         $triggerKeys = array_map(static fn($t) => $t->key, $drive->triggers);
         sort($triggerKeys);
-        $this->assertSame(['file_created', 'file_removed_from_access', 'file_updated'], $triggerKeys);
+        $this->assertSame(['file_created', 'file_updated', 'new_or_updated_file_in_folder'], $triggerKeys);
     }
 
     public function test_all_drive_definitions_require_only_drive_file_scope(): void

@@ -30,6 +30,19 @@ final class EloquentWorkflowRepository implements WorkflowRepository
         return $model ? $this->toEntity($model) : null;
     }
 
+    public function findById(int $workflowId, bool $includeTrashed = false): ?Workflow
+    {
+        $query = WorkflowModel::query()->where('id', $workflowId);
+
+        if ($includeTrashed) {
+            $query->withTrashed();
+        }
+
+        $model = $query->first();
+
+        return $model ? $this->toEntity($model) : null;
+    }
+
     public function listForUser(int $userId, bool $onlyTrashed = false): array
     {
         $query = WorkflowModel::query()->where('user_id', $userId);
@@ -89,7 +102,7 @@ final class EloquentWorkflowRepository implements WorkflowRepository
         $model->status = $workflow->status->value;
         $model->save();
 
-        return $this->toEntity($model->fresh());
+        return $this->toEntity($model /* fresh() re-select removed: save() already populated id + timestamps */);
     }
 
     public function softDelete(Workflow $workflow): void
@@ -133,7 +146,7 @@ final class EloquentWorkflowRepository implements WorkflowRepository
         $model->runtime_state = $trigger->runtimeState;
         $model->save();
 
-        return $this->triggerToEntity($model->fresh());
+        return $this->triggerToEntity($model /* fresh() re-select removed: save() already populated id + timestamps */);
     }
 
     public function deleteTrigger(WorkflowTrigger $trigger): void
@@ -168,7 +181,7 @@ final class EloquentWorkflowRepository implements WorkflowRepository
         $model->config = $step->config;
         $model->save();
 
-        return $this->stepToEntity($model->fresh());
+        return $this->stepToEntity($model /* fresh() re-select removed: save() already populated id + timestamps */);
     }
 
     public function deleteStep(WorkflowStep $step): void

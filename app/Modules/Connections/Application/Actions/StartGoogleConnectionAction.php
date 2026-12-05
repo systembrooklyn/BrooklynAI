@@ -27,14 +27,38 @@ final class StartGoogleConnectionAction
         ?string $capability = null,
         string $platform = OAuthState::PLATFORM_WEB,
     ): string {
+        $existingConnections = $this->connections->listForUser($userId);
+        $allowedApiScopes = $this->capabilities->allowedApiScopes();
+
         $scopes = self::SCOPES;
 
         if ($capability !== null) {
-            $scopes = array_values(array_unique(array_merge(
+            $scopes = array_merge(
                 $scopes,
                 $this->capabilities->resolve($capability),
-            )));
+            );
         }
+
+        // Incremental authorization: a Google connection row holds ONE
+        // token set for the account, so adding a capability must
+        // re-request the API scopes the account already granted us.
+        // Requesting only the new capability's scope made Google issue
+        // a token for that scope alone, and the callback then saved
+        // those granted scopes over the row — connecting Gmail erased
+        // drive.file (and vice versa). Only allowlisted scopes are
+        // carried over, never a stray previously-granted scope.
+        foreach ($existingConnections as $connection) {
+            if ($connection->provider !== self::PROVIDER) {
+                continue;
+            }
+
+            $scopes = array_merge(
+                $scopes,
+                array_intersect($connection->scopes, $allowedApiScopes),
+            );
+        }
+
+        $scopes = array_values(array_unique($scopes));
 
         $state = OAuthState::generate(
             userId: $userId,
@@ -46,21 +70,37 @@ final class StartGoogleConnectionAction
 
         $this->states->save($state);
 
-        // Default to smooth UX (account picker only)
+        // Force the consent screen when a fresh refresh token covering
+        // the full requested scope set is needed: first Google
+        // connection, a connection missing its refresh token, or a
+        // requested API scope no existing connection covers yet (a
+        // capability being added). Otherwise keep the smooth
+        // account-picker-only flow.
+        $apiScopes = array_values(array_diff($scopes, self::SCOPES));
+        $hasGoogleConnection = false;
+        $covered = false;
         $prompt = 'select_account';
 
-        $existingConnections = $this->connections->listForUser($userId);
-
         foreach ($existingConnections as $connection) {
-            // If ANY existing Google connection is missing a refresh token,
-            // we must force the consent screen to acquire a new one.
-            if ($connection->provider === self::PROVIDER && $connection->credentials->refreshToken === null) {
-                $prompt = 'consent';
-                break;
+            if ($connection->provider !== self::PROVIDER) {
+                continue;
+            }
+
+            $hasGoogleConnection = true;
+
+            if ($connection->credentials->refreshToken === null) {
+                $prompt = 'consent select_account';
+            }
+
+            if (empty(array_diff($apiScopes, $connection->scopes))) {
+                $covered = true;
             }
         }
 
-        // CRITICAL FIX: Pass the $prompt variable into the method!
+        if (! $hasGoogleConnection || ! $covered) {
+            $prompt = 'consent select_account';
+        }
+
         return $this->google->buildAuthorizationUrl($state->state, $scopes, $prompt);
     }
 }

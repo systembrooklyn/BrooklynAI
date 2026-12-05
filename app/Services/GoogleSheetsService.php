@@ -328,7 +328,8 @@ class GoogleSheetsService
             $endColLetter = $this->numberToLetter(count($headers) - 1);
             $range = "{$sheetName}!{$startCol}{$nextRow}:{$endColLetter}{$nextRow}";
 
-            $body = new Google_Service_Sheets_ValueRange(['values' => [$rowData]]);
+            $body = new Google_Service_Sheets_ValueRange();
+            $body->setValues([$rowData]);
 
             $service->spreadsheets_values->update(
                 $spreadsheetId,
@@ -362,3 +363,4 @@ class GoogleSheetsService
         return $letter;
     }
 }
+

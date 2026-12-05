@@ -6,6 +6,7 @@ use App\Modules\Integrations\Application\DTOs\CreatePickerTicketResult;
 use App\Modules\Integrations\Core\Entities\PickerTicket;
 use App\Modules\Integrations\Core\Exceptions\PickerException;
 use App\Modules\Integrations\Core\Repositories\PickerTicketRepository;
+use App\Modules\Integrations\Core\ValueObjects\PickerResourceType;
 use DateTimeImmutable;
 
 /**
@@ -38,6 +39,7 @@ final class CreatePickerTicketAction
         ?string $mimeType,
         ?string $webViewLink,
         DateTimeImmutable $now,
+        string $resourceType = PickerResourceType::DEFAULT,
     ): CreatePickerTicketResult {
         if ($userId <= 0) {
             throw PickerException::invalidFileMetadata('user_id');
@@ -45,6 +47,10 @@ final class CreatePickerTicketAction
 
         if ($fileId === '') {
             throw PickerException::invalidFileMetadata('file_id');
+        }
+
+        if (! PickerResourceType::isValid($resourceType)) {
+            throw PickerException::invalidResourceType($resourceType);
         }
 
         $rawTicket = PickerTicket::newRawTicket();
@@ -56,6 +62,7 @@ final class CreatePickerTicketAction
             webViewLink: $webViewLink,
             rawTicket: $rawTicket,
             now: $now,
+            resourceType: $resourceType,
         );
 
         $saved = $this->tickets->save($ticket);
@@ -66,3 +73,4 @@ final class CreatePickerTicketAction
         );
     }
 }
+

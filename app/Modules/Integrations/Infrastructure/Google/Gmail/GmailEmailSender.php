@@ -12,19 +12,86 @@ use Google\Service\Gmail\Thread as GoogleGmailThread;
 
 class GmailEmailSender
 {
+    /**
+     * @param  array<int, string>  $cc
+     * @param  array<int, string>  $bcc
+     */
     public function send(
         ResolvedGoogleCredentials $credentials,
         string $fromEmail,
         string $to,
         string $subject,
         string $htmlBody,
+        array $cc = [],
+        array $bcc = [],
+        bool $isHtml = true,
     ): ?string {
         $service = $this->createService($credentials);
-        $message = $this->buildMessage($fromEmail, $to, $subject, $htmlBody);
+
+        if (! $isHtml) {
+            $message = $this->buildPlainTextMessage('', $fromEmail, $to, $subject, $htmlBody, $cc, $bcc);
+        } else {
+            $message = $this->buildMessage($fromEmail, $to, $subject, $htmlBody, null, $cc, $bcc);
+        }
 
         $sent = $this->dispatch($service, $message);
 
         return $sent instanceof GoogleGmailMessage ? $sent->getId() : null;
+    }
+
+    /**
+     * Strip CR/LF from a header value so a caller-supplied value can
+     * never inject a new MIME header (header injection). Folds any
+     * CR/LF run to a single space and trims the result.
+     */
+    public static function sanitizeHeaderValue(string $value): string
+    {
+        return trim((string) preg_replace('/[\r\n]+/', ' ', $value));
+    }
+
+    /**
+     * Validate a single email address for use in a header. Throws
+     * InvalidArgumentException on CR/LF or an invalid address instead
+     * of silently sending to a malformed recipient.
+     */
+    public static function sanitizeEmailAddress(string $email): string
+    {
+        $clean = trim($email);
+
+        if (str_contains($clean, "\r") || str_contains($clean, "\n")) {
+            throw new \InvalidArgumentException('Email address must not contain line breaks.');
+        }
+
+        if (filter_var($clean, FILTER_VALIDATE_EMAIL) === false) {
+            throw new \InvalidArgumentException(sprintf('Invalid email address "%s".', $clean));
+        }
+
+        return $clean;
+    }
+
+    /**
+     * @param  array<int, string>  $addresses
+     * @return array<int, string>
+     */
+    public static function sanitizeEmailAddresses(array $addresses): array
+    {
+        $clean = [];
+
+        foreach ($addresses as $address) {
+            if (! is_string($address)) {
+                throw new \InvalidArgumentException('Email address must be a string.');
+            }
+
+            $address = trim($address);
+
+            if ($address === '') {
+                continue;
+            }
+
+            $clean[] = self::sanitizeEmailAddress($address);
+        }
+
+        return array_values(array_unique($clean));
     }
 
     /**
@@ -248,6 +315,8 @@ class GmailEmailSender
 
     /**
      * @param  array{message_id: ?string, references: ?string}|null  $parentHeaders
+     * @param  array<int, string>  $cc
+     * @param  array<int, string>  $bcc
      */
     protected function buildMessage(
         string $fromEmail,
@@ -255,9 +324,23 @@ class GmailEmailSender
         string $subject,
         string $htmlBody,
         ?array $parentHeaders = null,
+        array $cc = [],
+        array $bcc = [],
     ): GoogleGmailMessage {
+        $fromEmail = self::sanitizeEmailAddress($fromEmail);
+        $to = self::sanitizeEmailAddress($to);
+        $subject = self::sanitizeHeaderValue($subject);
+        $cc = self::sanitizeEmailAddresses($cc);
+        $bcc = self::sanitizeEmailAddresses($bcc);
+
         $rawMessage = "From: {$fromEmail}\r\n";
         $rawMessage .= "To: {$to}\r\n";
+        if ($cc !== []) {
+            $rawMessage .= 'Cc: '.implode(', ', $cc)."\r\n";
+        }
+        if ($bcc !== []) {
+            $rawMessage .= 'Bcc: '.implode(', ', $bcc)."\r\n";
+        }
         $rawMessage .= "Subject: {$subject}\r\n";
 
         // RFC 5322 threading headers. Present only for replies where the
@@ -268,12 +351,12 @@ class GmailEmailSender
             && is_string($parentHeaders['message_id'])
             && $parentHeaders['message_id'] !== ''
         ) {
-            $parentMessageId = $parentHeaders['message_id'];
+            $parentMessageId = self::sanitizeHeaderValue($parentHeaders['message_id']);
 
             $rawMessage .= "In-Reply-To: {$parentMessageId}\r\n";
 
             $references = isset($parentHeaders['references']) && is_string($parentHeaders['references'])
-                ? trim($parentHeaders['references'])
+                ? self::sanitizeHeaderValue($parentHeaders['references'])
                 : '';
 
             $fullReferences = $references !== ''
@@ -296,23 +379,43 @@ class GmailEmailSender
         return $message;
     }
 
+    /**
+     * @param  array<int, string>  $cc
+     * @param  array<int, string>  $bcc
+     */
     protected function buildPlainTextMessage(
         string $fromName,
         string $fromEmail,
         string $to,
         string $subject,
         string $body,
+        array $cc = [],
+        array $bcc = [],
     ): GoogleGmailMessage {
-        $sender = "{$fromName} <{$fromEmail}>";
+        $fromEmail = self::sanitizeEmailAddress($fromEmail);
+        $to = self::sanitizeEmailAddress($to);
+        $subject = self::sanitizeHeaderValue($subject);
+        $cc = self::sanitizeEmailAddresses($cc);
+        $bcc = self::sanitizeEmailAddresses($bcc);
+
+        $sender = $fromName !== ''
+            ? self::sanitizeHeaderValue($fromName)." <{$fromEmail}>"
+            : $fromEmail;
 
         $headers = [
             'From' => $sender,
             'To' => $to,
-            'Subject' => $subject,
-            'MIME-Version' => '1.0',
-            'Content-Type' => 'text/plain; charset=UTF-8',
-            'Content-Transfer-Encoding' => 'quoted-printable',
         ];
+        if ($cc !== []) {
+            $headers['Cc'] = implode(', ', $cc);
+        }
+        if ($bcc !== []) {
+            $headers['Bcc'] = implode(', ', $bcc);
+        }
+        $headers['Subject'] = $subject;
+        $headers['MIME-Version'] = '1.0';
+        $headers['Content-Type'] = 'text/plain; charset=UTF-8';
+        $headers['Content-Transfer-Encoding'] = 'quoted-printable';
 
         $headerLines = '';
         foreach ($headers as $key => $value) {
@@ -375,6 +478,11 @@ class GmailEmailSender
         ?string $pdfBinary,
         ?string $filename,
     ): GoogleGmailMessage {
+        $fromEmail = self::sanitizeEmailAddress($fromEmail);
+        $toEmails = self::sanitizeEmailAddresses($toEmails);
+        $subject = self::sanitizeHeaderValue($subject);
+        $filename = $filename !== null ? self::sanitizeHeaderValue($filename) : null;
+
         $toHeader = implode(', ', $toEmails);
 
         $rawMessage = "From: {$fromEmail}\r\n";
@@ -411,3 +519,4 @@ class GmailEmailSender
         return $message;
     }
 }
+

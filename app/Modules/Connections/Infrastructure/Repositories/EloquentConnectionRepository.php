@@ -61,7 +61,7 @@ final class EloquentConnectionRepository implements ConnectionRepository
         $model->status = $connection->status->value;
         $model->save();
 
-        return $this->toEntity($model->fresh());
+        return $this->toEntity($model /* fresh() re-select removed: save() already populated id + timestamps */);
     }
 
     public function delete(Connection $connection): void

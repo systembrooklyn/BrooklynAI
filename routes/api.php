@@ -30,6 +30,9 @@ Route::get('/user', function (Request $request) {
 Route::get('/auth/google/redirect', [GoogleAuthController::class, 'redirect']);
 // Route::get('/auth/google/redirect-google', [GoogleAuthController::class, 'redirectgoogle']);
 Route::get('/auth/google/callback', [GoogleAuthController::class, 'callback']);
+Route::get('/auth/google/redirect-spa', [GoogleAuthController::class, 'redirectSpa']);
+Route::get('/auth/google/callback-spa', [GoogleAuthController::class, 'callbackSpa']);
+
 // Protected routes (require authentication)
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [GoogleAuthController::class, 'logout']);

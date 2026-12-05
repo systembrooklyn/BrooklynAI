@@ -24,7 +24,7 @@ class GoogleSheetsLister
         $client->setClientId((string) env('GOOGLE_CLIENT_ID'));
         $client->setClientSecret((string) env('GOOGLE_CLIENT_SECRET'));
         $client->setAccessType('offline');
-        $client->addScope('https://www.googleapis.com/auth/drive.readonly');
+        $client->addScope('https://www.googleapis.com/auth/drive.file');
 
         $expiresIn = 3600;
         if ($credentials->expiresAt !== null) {

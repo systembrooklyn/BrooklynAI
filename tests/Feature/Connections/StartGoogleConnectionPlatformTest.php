@@ -64,6 +64,20 @@ final class StartGoogleConnectionPlatformTest extends TestCase
         $this->assertSame('mobile', $state->platform);
     }
 
+    public function test_start_with_spa_header_stores_spa_platform(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        $this->withHeader('X-Client-Platform', 'spa')
+            ->postJson('/api/connections/google/start', ['capability' => 'drive'])
+            ->assertOk();
+
+        $state = OAuthStateModel::query()->latest('id')->first();
+        $this->assertNotNull($state);
+        $this->assertSame('spa', $state->platform);
+    }
+
     public function test_unknown_header_value_falls_back_to_web(): void
     {
         $user = User::factory()->create();

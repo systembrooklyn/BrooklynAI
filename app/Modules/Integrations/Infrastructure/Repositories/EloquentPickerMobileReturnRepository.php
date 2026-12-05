@@ -23,7 +23,7 @@ final class EloquentPickerMobileReturnRepository implements PickerMobileReturnRe
         $model->expires_at = $return->expiresAt;
         $model->save();
 
-        return $this->toEntity($model->fresh());
+        return $this->toEntity($model /* fresh() re-select removed: save() already populated id + timestamps */);
     }
 
     public function findByTokenHash(string $tokenHash): ?PickerMobileReturn

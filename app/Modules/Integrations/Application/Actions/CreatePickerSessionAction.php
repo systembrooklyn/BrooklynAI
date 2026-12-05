@@ -6,6 +6,7 @@ use App\Modules\Integrations\Application\DTOs\CreatePickerSessionResult;
 use App\Modules\Integrations\Core\Entities\PickerSession;
 use App\Modules\Integrations\Core\Exceptions\PickerException;
 use App\Modules\Integrations\Core\Repositories\PickerSessionRepository;
+use App\Modules\Integrations\Core\ValueObjects\PickerResourceType;
 use DateTimeImmutable;
 
 /**
@@ -42,9 +43,14 @@ final class CreatePickerSessionAction
         int $userId,
         string $platform,
         DateTimeImmutable $now,
+        string $resourceType = PickerResourceType::DEFAULT,
     ): CreatePickerSessionResult {
-        if (! in_array($platform, [PickerSession::PLATFORM_WEB, PickerSession::PLATFORM_MOBILE], true)) {
+        if (! in_array($platform, [PickerSession::PLATFORM_WEB, PickerSession::PLATFORM_MOBILE, PickerSession::PLATFORM_SPA], true)) {
             throw PickerException::invalidPlatform($platform);
+        }
+
+        if (! PickerResourceType::isValid($resourceType)) {
+            throw PickerException::invalidResourceType($resourceType);
         }
 
         $rawNonce = PickerSession::newRawNonce();
@@ -56,12 +62,13 @@ final class CreatePickerSessionAction
             ? $this->buildMobileAuthorizeUrl($rawNonce)
             : $this->buildWebPickerUrl($rawNonce);
 
-        $session = PickerSession::generate($userId, $platform, $rawNonce, $now);
+        $session = PickerSession::generate($userId, $platform, $rawNonce, $now, $resourceType);
         $saved = $this->sessions->save($session);
 
         return new CreatePickerSessionResult(
             pickerUrl: $pickerUrl,
             expiresAt: $saved->expiresAt,
+            resourceType: $saved->resourceType,
         );
     }
 

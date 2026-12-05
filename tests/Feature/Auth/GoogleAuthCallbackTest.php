@@ -44,6 +44,9 @@ class GoogleAuthCallbackTest extends TestCase
 
         $response = $this->get('/api/auth/google/callback?code=fake-code');
 
+        // Production behaviour is the default and unchanged: the real
+        // website receives token=null The SPA landing applies only
+        // on the callback-spa address.
         $response->assertRedirect('https://www.aibrooklyn.net?token=null');
     }
 
@@ -99,5 +102,127 @@ class GoogleAuthCallbackTest extends TestCase
         $response->assertJson([
             'error' => 'Login failed',
         ]);
+    }
+
+    public function test_callback_landing_uses_google_login_url_when_configured(): void
+    {
+        config(['app.google_login_url' => 'https://frontend.example.test']);
+
+        User::factory()->create([
+            'email' => 'authorized@example.com',
+            'has_bot_access' => true,
+            'access_expiry' => now()->addMonth(),
+        ]);
+
+        $this->mockSocialiteGoogleUser(['email' => 'authorized@example.com']);
+
+        $response = $this->get('/api/auth/google/callback?code=fake-code');
+
+        $response->assertStatus(302);
+        $location = $response->headers->get('Location');
+        $this->assertNotNull($location);
+        $this->assertStringStartsWith('https://frontend.example.test?token=', $location);
+    }
+
+    public function test_callback_spa_lands_on_test_console_with_token(): void
+    {
+        config(['services.google.redirect_spa' => 'http://localhost:8000/api/auth/google/callback-spa']);
+
+        User::factory()->create([
+            'email' => 'authorized@example.com',
+            'has_bot_access' => true,
+            'access_expiry' => now()->addMonth(),
+        ]);
+
+        $this->mockSocialiteGoogleUser(['email' => 'authorized@example.com']);
+
+        $response = $this->get('/api/auth/google/callback-spa?code=fake-code');
+
+        // SPA track: the test console login page reads the token,
+        // fetches GET /api/user, and strips the query from the URL.
+        $response->assertStatus(302);
+        [$path, $query, $fragment] = $this->landingParts($response->headers->get('Location'));
+        $this->assertSame('/app', $path);
+        $this->assertSame('/login', $fragment);
+        $this->assertNotEmpty($query['token'] ?? null);
+        $this->assertNotSame('null', $query['token']);
+    }
+
+    public function test_callback_spa_reports_no_access_without_token(): void
+    {
+        config(['services.google.redirect_spa' => 'http://localhost:8000/api/auth/google/callback-spa']);
+
+        User::factory()->create([
+            'email' => 'nobot@example.com',
+            'has_bot_access' => false,
+            'access_expiry' => now()->subMonth(),
+        ]);
+
+        $this->mockSocialiteGoogleUser(['email' => 'nobot@example.com']);
+
+        $response = $this->get('/api/auth/google/callback-spa?code=fake-code');
+
+        $response->assertStatus(302);
+        [$path, $query, $fragment] = $this->landingParts($response->headers->get('Location'));
+        $this->assertSame('/app', $path);
+        $this->assertSame('/login', $fragment);
+        $this->assertSame('no_access', $query['google_error'] ?? null);
+        $this->assertArrayNotHasKey('token', $query);
+    }
+
+    public function test_callback_spa_redirects_trashed_user_to_account_deleted_page(): void
+    {
+        config(['services.google.redirect_spa' => 'http://localhost:8000/api/auth/google/callback-spa']);
+
+        $user = User::factory()->create([
+            'email' => 'trashed@example.com',
+            'has_bot_access' => true,
+            'access_expiry' => now()->addMonth(),
+        ]);
+        $user->delete();
+
+        $this->mockSocialiteGoogleUser(['email' => 'trashed@example.com']);
+
+        $response = $this->get('/api/auth/google/callback-spa?code=fake-code');
+
+        $response->assertStatus(302);
+        $location = $response->headers->get('Location');
+        $this->assertNotNull($location);
+        $this->assertStringEndsWith('/account-deleted.html', $location);
+    }
+
+    public function test_website_callback_ignores_state_and_keeps_website_landing(): void
+    {
+        User::factory()->create([
+            'email' => 'authorized@example.com',
+            'has_bot_access' => true,
+            'access_expiry' => now()->addMonth(),
+        ]);
+
+        $this->mockSocialiteGoogleUser(['email' => 'authorized@example.com']);
+
+        // The audience comes from the callback address, never from
+        // request input: a state parameter on the website callback
+        // changes nothing.
+        $response = $this->get('/api/auth/google/callback?code=fake-code&state=anything');
+
+        $response->assertStatus(302);
+        $location = $response->headers->get('Location');
+        $this->assertNotNull($location);
+        $this->assertStringStartsWith('https://www.aibrooklyn.net?token=', $location);
+    }
+
+    /**
+     * Split a redirect Location into [path, query array, fragment] so landing
+     * assertions do not depend on the test APP_URL host.
+     */
+    private function landingParts(?string $location): array
+    {
+        $this->assertNotNull($location);
+        $parts = parse_url($location);
+        $query = [];
+        parse_str($parts['query'] ?? '', $query);
+
+        return [$parts['path'] ?? '', $query, $parts['fragment'] ?? ''];
     }
 }

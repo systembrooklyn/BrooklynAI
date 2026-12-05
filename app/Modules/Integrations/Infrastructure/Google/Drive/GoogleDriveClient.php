@@ -31,7 +31,14 @@ class GoogleDriveClient
     public function createFile(ResolvedGoogleCredentials $credentials, string $filename, string $mimeType, string $content, ?string $folderId = null): array
     {
         $service = $this->createService($credentials);
-        $metadata = new GoogleDriveFile(['name' => $filename, 'mimeType' => $mimeType]);
+        // Google API models are built with setters, not the array
+        // constructor: Google\Model::__construct() declares zero
+        // parameters (it reads one array via func_get_args), so passing
+        // an array is flagged by IDEs as "too many arguments" even
+        // though it works at runtime. Setters keep this IDE-clean.
+        $metadata = new GoogleDriveFile();
+        $metadata->setName($filename);
+        $metadata->setMimeType($mimeType);
         if ($folderId !== null && $folderId !== '') {
             $metadata->setParents([$folderId]);
         }
@@ -48,10 +55,9 @@ class GoogleDriveClient
 
     public function createFolder(ResolvedGoogleCredentials $credentials, string $name, ?string $parentId = null): array
     {
-        $metadata = new GoogleDriveFile([
-            'name' => $name,
-            'mimeType' => 'application/vnd.google-apps.folder',
-        ]);
+        $metadata = new GoogleDriveFile();
+        $metadata->setName($name);
+        $metadata->setMimeType('application/vnd.google-apps.folder');
         if ($parentId !== null && $parentId !== '') {
             $metadata->setParents([$parentId]);
         }
@@ -67,7 +73,28 @@ class GoogleDriveClient
     public function updateMetadata(ResolvedGoogleCredentials $credentials, string $fileId, array $updates): array
     {
         $service = $this->createService($credentials);
-        $metadata = new GoogleDriveFile($updates);
+        // Apply the known metadata keys via setters instead of the
+        // array constructor (see the note in createFile()). Keys the
+        // DriveFile model does not expose as setters are ignored.
+        $metadata = new GoogleDriveFile();
+        if (isset($updates['name'])) {
+            $metadata->setName((string) $updates['name']);
+        }
+        if (isset($updates['description'])) {
+            $metadata->setDescription((string) $updates['description']);
+        }
+        if (isset($updates['mimeType'])) {
+            $metadata->setMimeType((string) $updates['mimeType']);
+        }
+        if (isset($updates['properties']) && is_array($updates['properties'])) {
+            $metadata->setProperties($updates['properties']);
+        }
+        if (isset($updates['starred'])) {
+            $metadata->setStarred((bool) $updates['starred']);
+        }
+        if (isset($updates['trashed'])) {
+            $metadata->setTrashed((bool) $updates['trashed']);
+        }
         $updated = $service->files->update($fileId, $metadata, [
             'fields' => 'id,name,description,properties,modifiedTime',
         ]);
@@ -93,7 +120,8 @@ class GoogleDriveClient
     public function copyFile(ResolvedGoogleCredentials $credentials, string $fileId, string $newName, ?string $folderId = null): array
     {
         $service = $this->createService($credentials);
-        $metadata = new GoogleDriveFile(['name' => $newName]);
+        $metadata = new GoogleDriveFile();
+        $metadata->setName($newName);
         if ($folderId !== null && $folderId !== '') {
             $metadata->setParents([$folderId]);
         }
@@ -137,10 +165,6 @@ class GoogleDriveClient
         $service = $this->createService($credentials);
         $response = $service->files->get($fileId, ['alt' => 'media']);
 
-        // Google Drive API v3: files.get with alt=media returns a PSR-7 Response
-        // only for files that support direct binary download. Google Workspace
-        // files (Docs, Sheets, Slides, Forms) return metadata instead and must
-        // be exported via files.export. Detect that case and surface it clearly.
         if ($response instanceof \Psr\Http\Message\ResponseInterface) {
             return (string) $response->getBody();
         }
@@ -163,6 +187,7 @@ class GoogleDriveClient
                 . 'and is not a Google Workspace document.'
         );
     }
+
     public function createPermission(
         ResolvedGoogleCredentials $credentials,
         string $fileId,
@@ -177,10 +202,9 @@ class GoogleDriveClient
             );
         }
 
-        $permission = new GoogleDrivePermission([
-            'type' => $type,
-            'role' => $role,
-        ]);
+        $permission = new GoogleDrivePermission();
+        $permission->setType($type);
+        $permission->setRole($role);
         if ($emailAddress !== null) {
             $permission->setEmailAddress($emailAddress);
         }
@@ -219,7 +243,7 @@ class GoogleDriveClient
 
         $response = $service->changes->listChanges($pageToken, [
             'pageSize' => min($pageSize, 1000),
-            'fields' => 'changes(changeType,fileId,removed,file(id,name,mimeType,size,parents,modifiedTime,webViewLink)),nextPageToken,newStartPageToken',
+            'fields' => 'changes(changeType,fileId,removed,time,file(id,name,mimeType,size,parents,modifiedTime,createdTime,webViewLink)),nextPageToken,newStartPageToken',
             'includeRemoved' => true,
         ]);
 
@@ -231,6 +255,7 @@ class GoogleDriveClient
                 'removed' => (bool) $change->getRemoved(),
                 'file' => $file !== null ? $this->mapFile($file) : null,
                 'change_type' => $change->getChangeType(),
+                'change_time' => $change->getTime(),
             ];
         }
 
@@ -310,12 +335,6 @@ class GoogleDriveClient
         return \App\Modules\Integrations\Core\Exceptions\DriveProviderException::permanent($code, $e->getMessage());
     }
 
-    /**
-     * HTTP 403 from Google Drive can mean either a permission problem (permanent)
-     * or a rate limit (transient). Inspect the structured error reasons from the
-     * Google SDK rather than the message string. Fail closed (permanent) when the
-     * reason list is empty or contains no recognised rate-limit reason.
-     */
     private function isTransientGoogle403Reason(GoogleServiceException $e): bool
     {
         $transientReasons = ['rateLimitExceeded', 'userRateLimitExceeded'];

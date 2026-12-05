@@ -24,7 +24,9 @@ class GoogleSheetsGetter
         $client->setClientId((string) env('GOOGLE_CLIENT_ID'));
         $client->setClientSecret((string) env('GOOGLE_CLIENT_SECRET'));
         $client->setAccessType('offline');
-        $client->addScope('https://www.googleapis.com/auth/spreadsheets.readonly');
+        // spreadsheets.get accepts drive.file for files the app
+        // created or the user opened with it (approved allowlist).
+        $client->addScope('https://www.googleapis.com/auth/drive.file');
 
         $expiresIn = 3600;
         if ($credentials->expiresAt !== null) {

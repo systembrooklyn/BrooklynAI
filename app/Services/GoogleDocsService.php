@@ -103,9 +103,8 @@ class GoogleDocsService
     public function createDocument(string $title = 'Untitled Document')
     {
         try {
-            $document = new \Google\Service\Docs\Document([
-                'title' => $title
-            ]);
+            $document = new \Google\Service\Docs\Document();
+            $document->setTitle($title);
 
             $doc = $this->docsService->documents->create($document);
 
@@ -164,17 +163,18 @@ class GoogleDocsService
     public function appendText(string $documentId, string $text)
     {
         try {
-            $requests = [
-                new \Google\Service\Docs\Request([
-                    'insertText' => [
-                        'location' => [
-                            'segmentId' => '',
-                            'index' => 1, // Start at end; we'll adjust below
-                        ],
-                        'text' => "\n\n" . $text,
-                    ]
-                ])
-            ];
+            $location = new \Google\Service\Docs\Location();
+            $location->setSegmentId('');
+            $location->setIndex(1); // Start at end; we'll adjust below
+
+            $insertText = new \Google\Service\Docs\InsertText();
+            $insertText->setLocation($location);
+            $insertText->setText("\n\n" . $text);
+
+            $request = new \Google\Service\Docs\Request();
+            $request->setInsertText($insertText);
+
+            $requests = [$request];
 
             // First, get document to find end index
             $doc = $this->docsService->documents->get($documentId);
@@ -183,9 +183,8 @@ class GoogleDocsService
             // Update index to end of doc
             $requests[0]->getInsertText()->getLocation()->setIndex($endIndex - 1);
 
-            $batchUpdate = new \Google\Service\Docs\BatchUpdateDocumentRequest([
-                'requests' => $requests
-            ]);
+            $batchUpdate = new \Google\Service\Docs\BatchUpdateDocumentRequest();
+            $batchUpdate->setRequests($requests);
 
             $this->docsService->documents->batchUpdate($documentId, $batchUpdate);
 
@@ -238,27 +237,32 @@ class GoogleDocsService
 
             // Only delete if there's actual content (not just the newline)
             if ($safeEndIndex > 1) {
-                $requests[] = new \Google\Service\Docs\Request([
-                    'deleteContentRange' => [
-                        'range' => [
-                            'startIndex' => 1,
-                            'endIndex' => $safeEndIndex,
-                        ]
-                    ]
-                ]);
+                $range = new \Google\Service\Docs\Range();
+                $range->setStartIndex(1);
+                $range->setEndIndex($safeEndIndex);
+
+                $deleteContentRange = new \Google\Service\Docs\DeleteContentRange();
+                $deleteContentRange->setRange($range);
+
+                $deleteRequest = new \Google\Service\Docs\Request();
+                $deleteRequest->setDeleteContentRange($deleteContentRange);
+                $requests[] = $deleteRequest;
             }
 
             // Insert new content
-            $requests[] = new \Google\Service\Docs\Request([
-                'insertText' => [
-                    'location' => ['index' => 1],
-                    'text' => $newContent,
-                ]
-            ]);
+            $location = new \Google\Service\Docs\Location();
+            $location->setIndex(1);
 
-            $batchUpdate = new \Google\Service\Docs\BatchUpdateDocumentRequest([
-                'requests' => $requests
-            ]);
+            $insertText = new \Google\Service\Docs\InsertText();
+            $insertText->setLocation($location);
+            $insertText->setText($newContent);
+
+            $insertRequest = new \Google\Service\Docs\Request();
+            $insertRequest->setInsertText($insertText);
+            $requests[] = $insertRequest;
+
+            $batchUpdate = new \Google\Service\Docs\BatchUpdateDocumentRequest();
+            $batchUpdate->setRequests($requests);
 
             $this->docsService->documents->batchUpdate($documentId, $batchUpdate);
 
@@ -281,9 +285,10 @@ class GoogleDocsService
             //     for delete permenantly  :   $this->driveService->files->delete($documentId);
             // return ['message' => 'Document permanently deleted.'];
             // Use Drive API to trash the file
-            $this->driveService->files->update($documentId, new \Google\Service\Drive\DriveFile([
-                'trashed' => true
-            ]));
+            $trashedFile = new \Google\Service\Drive\DriveFile();
+            $trashedFile->setTrashed(true);
+
+            $this->driveService->files->update($documentId, $trashedFile);
 
 
 
@@ -341,9 +346,8 @@ class GoogleDocsService
             }
 
             // Step 1: Make a copy of the template
-            $driveFile = new \Google\Service\Drive\DriveFile([
-                'name' => $title,
-            ]);
+            $driveFile = new \Google\Service\Drive\DriveFile();
+            $driveFile->setName($title);
             $copiedFile = $this->driveService->files->copy($templateId, $driveFile);
             $newDocId = $copiedFile->getId();
 
@@ -351,22 +355,24 @@ class GoogleDocsService
             $requests = [];
             foreach ($data as $key => $value) {
                 $placeholder = "{{{$key}}}";
-                $requests[] = new \Google\Service\Docs\Request([
-                    'replaceAllText' => [
-                        'containsText' => [
-                            'text' => $placeholder,
-                            'matchCase' => true,
-                        ],
-                        'replaceText' => $value,
-                    ]
-                ]);
+
+                $containsText = new \Google\Service\Docs\SubstringMatchCriteria();
+                $containsText->setText($placeholder);
+                $containsText->setMatchCase(true);
+
+                $replaceAllText = new \Google\Service\Docs\ReplaceAllText();
+                $replaceAllText->setContainsText($containsText);
+                $replaceAllText->setReplaceText($value);
+
+                $request = new \Google\Service\Docs\Request();
+                $request->setReplaceAllText($replaceAllText);
+                $requests[] = $request;
             }
 
             // Step 3: Apply replacements
             if (!empty($requests)) {
-                $batchUpdate = new \Google\Service\Docs\BatchUpdateDocumentRequest([
-                    'requests' => $requests
-                ]);
+                $batchUpdate = new \Google\Service\Docs\BatchUpdateDocumentRequest();
+                $batchUpdate->setRequests($requests);
                 $this->docsService->documents->batchUpdate($newDocId, $batchUpdate);
             }
 
@@ -390,3 +396,4 @@ class GoogleDocsService
         return (string) $response->getBody();
     }
 }
+

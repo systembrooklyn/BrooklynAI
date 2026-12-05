@@ -135,5 +135,38 @@ return [
     */
     'frontend_url' => env('FRONTEND_URL'),
 
+    /*
+|--------------------------------------------------------------------------
+| Google Login Landing
+|--------------------------------------------------------------------------
+|
+| Where the Google login callback sends the browser after sign-in.
+|
+| google_login_url: the real website origin that reads ?token=.
+| Defaults to https://www.aibrooklyn.net — production behaviour is
+| unchanged unless this is set.
+|
+| google_login_spa_url: OPTIONAL. When set (local/test .env only,
+| e.g. http://localhost:8000/app), the callback lands on the SPA
+| test console instead (?token=...#/login, google_error=no_access).
+| Leave it UNSET in production.
+|
+*/
+    'google_login_url' => env('GOOGLE_LOGIN_URL'),
+
+    /*
+|--------------------------------------------------------------------------
+| SPA Test Console Basic Auth Gate
+|--------------------------------------------------------------------------
+|
+| When BOTH values are set, the /app test console requires HTTP
+| Basic Auth (SpaBasicAuth middleware). Set them in production so
+| the public cannot open the test console; leave them unset
+| locally for open local testing. The gate protects only the
+| /app shell routes — API authentication is unchanged.
+|
+*/
+    'spa_basic_auth_user' => env('SPA_BASIC_AUTH_USER'),
+    'spa_basic_auth_password' => env('SPA_BASIC_AUTH_PASSWORD'),
 
 ];

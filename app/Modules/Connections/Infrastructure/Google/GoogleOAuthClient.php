@@ -28,7 +28,6 @@ class GoogleOAuthClient implements OAuthGateway
             // 'prompt' => 'select_account',
             // 'prompt' => 'consent select_account',
             'prompt' => $prompt,
-            'include_granted_scopes' => 'true',
         ];
 
         return self::AUTHORIZE_ENDPOINT . '?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986);

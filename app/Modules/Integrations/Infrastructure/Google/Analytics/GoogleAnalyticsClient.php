@@ -84,17 +84,28 @@ class GoogleAnalyticsClient
         try {
             $data = $this->createAnalyticsData($credentials);
 
-            $request = new RunReportRequest([
-                'dimensions' => array_map(fn ($d) => new Dimension(['name' => $d]), $dimensions),
-                'metrics' => array_map(fn ($m) => new Metric(['name' => $m]), $metrics),
-                'dateRanges' => [
-                    new DateRange([
-                        'startDate' => $startDate,
-                        'endDate' => $endDate,
-                    ]),
-                ],
-                'limit' => 1000,
-            ]);
+            // Google\Model::__construct() takes no declared arguments, so
+            // array-constructing models trips IDE "too many arguments"
+            // checks. Build with no-arg constructors + setters instead.
+            $dateRange = new DateRange;
+            $dateRange->setStartDate($startDate);
+            $dateRange->setEndDate($endDate);
+
+            $request = new RunReportRequest;
+            $request->setDimensions(array_map(static function ($d) {
+                $dimension = new Dimension;
+                $dimension->setName($d);
+
+                return $dimension;
+            }, $dimensions));
+            $request->setMetrics(array_map(static function ($m) {
+                $metric = new Metric;
+                $metric->setName($m);
+
+                return $metric;
+            }, $metrics));
+            $request->setDateRanges([$dateRange]);
+            $request->setLimit(1000);
 
             $response = $this->dispatchRunReport($data, "properties/{$propertyId}", $request);
 
@@ -132,17 +143,19 @@ class GoogleAnalyticsClient
         try {
             $data = $this->createAnalyticsData($credentials);
 
-            $request = new RunRealtimeReportRequest([
-                'metrics' => [
-                    new Metric(['name' => 'activeUsers']),
-                    new Metric(['name' => 'eventCount']),
-                    new Metric(['name' => 'screenPageViews']),
-                ],
-                'dimensions' => [
-                    new Dimension(['name' => 'country']),
-                    new Dimension(['name' => 'deviceCategory']),
-                ],
-            ]);
+            $request = new RunRealtimeReportRequest;
+            $request->setMetrics(array_map(static function ($name) {
+                $metric = new Metric;
+                $metric->setName($name);
+
+                return $metric;
+            }, ['activeUsers', 'eventCount', 'screenPageViews']));
+            $request->setDimensions(array_map(static function ($name) {
+                $dimension = new Dimension;
+                $dimension->setName($name);
+
+                return $dimension;
+            }, ['country', 'deviceCategory']));
 
             $response = $this->dispatchRunRealtimeReport($data, "properties/{$propertyId}", $request);
 
@@ -180,21 +193,19 @@ class GoogleAnalyticsClient
         try {
             $data = $this->createAnalyticsData($credentials);
 
-            $dateRange = new DateRange([
-                'startDate' => $startDate,
-                'endDate' => $endDate,
-            ]);
+            $dateRange = new DateRange;
+            $dateRange->setStartDate($startDate);
+            $dateRange->setEndDate($endDate);
 
-            $historicalRequest = new RunReportRequest([
-                'metrics' => [
-                    new Metric(['name' => 'eventCount']),
-                    new Metric(['name' => 'screenPageViews']),
-                    new Metric(['name' => 'newUsers']),
-                    new Metric(['name' => 'activeUsers']),
-                ],
-                'dateRanges' => [$dateRange],
-                'limit' => 1,
-            ]);
+            $historicalRequest = new RunReportRequest;
+            $historicalRequest->setMetrics(array_map(static function ($name) {
+                $metric = new Metric;
+                $metric->setName($name);
+
+                return $metric;
+            }, ['eventCount', 'screenPageViews', 'newUsers', 'activeUsers']));
+            $historicalRequest->setDateRanges([$dateRange]);
+            $historicalRequest->setLimit(1);
 
             $historicalResponse = $this->dispatchRunReport($data, "properties/{$propertyId}", $historicalRequest);
 
@@ -240,29 +251,29 @@ class GoogleAnalyticsClient
         try {
             $data = $this->createAnalyticsData($credentials);
 
-            $request = new RunReportRequest([
-                'dimensions' => [
-                    new Dimension(['name' => 'unifiedScreenName']),
-                ],
-                'metrics' => [
-                    new Metric(['name' => 'screenPageViews']),
-                ],
-                'dateRanges' => [
-                    new DateRange([
-                        'startDate' => 'today',
-                        'endDate' => 'today',
-                    ]),
-                ],
-                'orderBys' => [
-                    new OrderBy([
-                        'metric' => new MetricOrderBy([
-                            'metricName' => 'screenPageViews',
-                        ]),
-                        'desc' => true,
-                    ]),
-                ],
-                'limit' => $limit,
-            ]);
+            $dateRange = new DateRange;
+            $dateRange->setStartDate('today');
+            $dateRange->setEndDate('today');
+
+            $dimension = new Dimension;
+            $dimension->setName('unifiedScreenName');
+
+            $metric = new Metric;
+            $metric->setName('screenPageViews');
+
+            $metricOrderBy = new MetricOrderBy;
+            $metricOrderBy->setMetricName('screenPageViews');
+
+            $orderBy = new OrderBy;
+            $orderBy->setMetric($metricOrderBy);
+            $orderBy->setDesc(true);
+
+            $request = new RunReportRequest;
+            $request->setDimensions([$dimension]);
+            $request->setMetrics([$metric]);
+            $request->setDateRanges([$dateRange]);
+            $request->setOrderBys([$orderBy]);
+            $request->setLimit($limit);
 
             $response = $this->dispatchRunReport($data, "properties/{$propertyId}", $request);
 
@@ -346,3 +357,4 @@ class GoogleAnalyticsClient
         return $data->properties->runRealtimeReport($propertyResource, $request);
     }
 }
+

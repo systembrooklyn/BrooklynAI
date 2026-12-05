@@ -12,6 +12,7 @@ class PickerSessionModel extends Model
         'user_id',
         'nonce_hash',
         'platform',
+        'resource_type',
         'consumed_at',
         'expires_at',
     ];
@@ -21,3 +22,4 @@ class PickerSessionModel extends Model
         'expires_at' => 'datetime',
     ];
 }
+

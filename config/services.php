@@ -50,6 +50,7 @@ return [
         'picker_project_number' => env('GOOGLE_PICKER_PROJECT_NUMBER'),
         'picker_mobile_client_id' => env('GOOGLE_PICKER_MOBILE_CLIENT_ID'),
         'picker_mobile_client_secret' => env('GOOGLE_PICKER_MOBILE_CLIENT_SECRET'),
+        'redirect_spa' => env('GOOGLE_REDIRECT_URI_SPA'),
     ],
 
     // config/services.php
@@ -68,5 +69,6 @@ return [
         'client_id' => env('META_APP_ID'),
         'client_secret' => env('META_APP_SECRET'),
         'redirect' => env('META_REDIRECT_URI'),
+
     ],
 ];

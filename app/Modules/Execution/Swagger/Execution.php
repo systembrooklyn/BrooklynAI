@@ -4,47 +4,6 @@ namespace App\Modules\Execution\Swagger;
 
 use OpenApi\Attributes as OA;
 
-#[OA\Schema(
-    schema: 'Execution',
-    required: ['id', 'workflow_id', 'status', 'trigger_source', 'created_at', 'updated_at'],
-    properties: [
-        new OA\Property(property: 'id', type: 'integer'),
-        new OA\Property(property: 'workflow_id', type: 'integer'),
-        new OA\Property(property: 'status', type: 'string', enum: ['pending', 'running', 'completed', 'failed']),
-        new OA\Property(property: 'trigger_source', type: 'string', enum: ['manual', 'poll', 'schedule']),
-        new OA\Property(property: 'trigger_payload', type: 'object', nullable: true, additionalProperties: true),
-        new OA\Property(property: 'idempotency_key', type: 'string', nullable: true),
-        new OA\Property(property: 'error_message', type: 'string', nullable: true),
-        new OA\Property(property: 'started_at', type: 'string', format: 'date-time', nullable: true),
-        new OA\Property(property: 'finished_at', type: 'string', format: 'date-time', nullable: true),
-        new OA\Property(property: 'created_at', type: 'string', format: 'date-time'),
-        new OA\Property(property: 'updated_at', type: 'string', format: 'date-time'),
-        new OA\Property(
-            property: 'steps',
-            type: 'array',
-            items: new OA\Items(ref: '#/components/schemas/ExecutionStep'),
-        ),
-    ],
-    type: 'object',
-)]
-#[OA\Schema(
-    schema: 'ExecutionStep',
-    required: ['id', 'position', 'step_snapshot', 'status', 'created_at', 'updated_at'],
-    properties: [
-        new OA\Property(property: 'id', type: 'integer'),
-        new OA\Property(property: 'position', type: 'integer'),
-        new OA\Property(property: 'step_snapshot', type: 'object', additionalProperties: true),
-        new OA\Property(property: 'status', type: 'string', enum: ['pending', 'running', 'completed', 'failed', 'skipped']),
-        new OA\Property(property: 'input', type: 'object', nullable: true, additionalProperties: true),
-        new OA\Property(property: 'output', type: 'object', nullable: true, additionalProperties: true),
-        new OA\Property(property: 'error_message', type: 'string', nullable: true),
-        new OA\Property(property: 'started_at', type: 'string', format: 'date-time', nullable: true),
-        new OA\Property(property: 'finished_at', type: 'string', format: 'date-time', nullable: true),
-        new OA\Property(property: 'created_at', type: 'string', format: 'date-time'),
-        new OA\Property(property: 'updated_at', type: 'string', format: 'date-time'),
-    ],
-    type: 'object',
-)]
 class Execution
 {
     #[OA\Post(
@@ -60,11 +19,11 @@ class Execution
         ],
         requestBody: new OA\RequestBody(
             required: false,
-            description: 'Leave the body empty to auto-test using the latest email in the connected Gmail inbox.',
+            description: 'Optional. Omit the body (or send an empty object) to run with an empty trigger payload. To test with a realistic payload, use the test-run endpoints instead — they resolve Latest/Sample/Custom payloads without touching production polling.',
             content: new OA\JsonContent(
                 properties: [
-                    new OA\Property(property: 'trigger_payload', type: 'object', nullable: true, additionalProperties: true, description: 'Optional. If omitted, the backend auto-fetches the latest Gmail message.'),
-                    new OA\Property(property: 'idempotency_key', type: 'string', nullable: true, maxLength: 191),
+                    new OA\Property(property: 'trigger_payload', type: 'object', nullable: true, additionalProperties: true, description: 'Optional trigger payload for this manual run.'),
+                    new OA\Property(property: 'idempotency_key', type: 'string', nullable: true, maxLength: 191, description: 'Optional. Replaying the same key returns the original execution (200) instead of running again. Keys starting with `schedule:` or `gmail:` are reserved and rejected.'),
                 ],
             )
         ),
@@ -92,38 +51,7 @@ class Execution
             new OA\Response(response: 409, description: 'Workflow not executable (paused) or overlapping execution', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'message', type: 'string')],
             )),
-            new OA\Response(response: 422, description: 'Validation failed, or no test email available.', content: new OA\JsonContent(
-                oneOf: [
-                    new OA\Schema(
-                        properties: [
-                            new OA\Property(property: 'message', type: 'string'),
-                            new OA\Property(
-                                property: 'errors',
-                                type: 'object',
-                                additionalProperties: new OA\AdditionalProperties(
-                                    type: 'array',
-                                    items: new OA\Items(type: 'string'),
-                                ),
-                            ),
-                        ],
-                        type: 'object',
-                    ),
-                    new OA\Schema(
-                        properties: [
-                            new OA\Property(property: 'message', type: 'string'),
-                            new OA\Property(
-                                property: 'error',
-                                type: 'string',
-                                enum: ['no_test_email_available', 'no_test_email_with_attachments_available'],
-                            ),
-                            new OA\Property(property: 'context', type: 'object', properties: [
-                                new OA\Property(property: 'requires_attachment', type: 'boolean'),
-                            ]),
-                        ],
-                        type: 'object',
-                    ),
-                ],
-            )),
+            new OA\Response(response: 422, ref: '#/components/responses/ValidationErrorResponse'),
         ],
     )]
     public function run(): void {}
@@ -175,4 +103,110 @@ class Execution
         ],
     )]
     public function show(): void {}
+
+    #[OA\Post(
+        path: '/api/workflows/{id}/test-run/preview',
+        operationId: 'executions.testPreview',
+        tags: ['Executions'],
+        summary: 'Preview a dynamic test run without executing anything',
+        description: 'Resolves the trigger payload for the chosen mode and every step\'s inputs against it, without invoking any handler and without creating an execution. Modes: `latest` (the most recent real trigger event, read-only — poll cursors and `next_poll_at` are never modified), `sample` (built-in sample data), `custom` (the `payload` you send; required for this mode, 64 KB max). Draft and paused workflows can be previewed. Warnings flag values that would resolve empty or fail at run time.',
+        security: [['bearerAuth' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(ref: '#/components/parameters/AcceptLanguage'),
+        ],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            required: ['mode'],
+            properties: [
+                new OA\Property(property: 'mode', type: 'string', enum: ['latest', 'sample', 'custom']),
+                new OA\Property(property: 'payload', type: 'object', nullable: true, additionalProperties: true, description: 'Custom trigger payload. Required when `mode` is `custom`; ignored otherwise.'),
+            ],
+        )),
+        responses: [
+            new OA\Response(response: 200, description: 'Test preview ready', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'message', type: 'string', example: 'Test preview ready.'),
+                    new OA\Property(property: 'data', ref: '#/components/schemas/TestRunPreview'),
+                ],
+            )),
+            new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
+            new OA\Response(response: 403, description: 'Credentials unavailable or connection not found', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'message', type: 'string'),
+                    new OA\Property(property: 'error', type: 'string', enum: ['credentials_unavailable']),
+                ],
+            )),
+            new OA\Response(response: 404, ref: '#/components/responses/NotFound'),
+            new OA\Response(response: 422, description: 'Test run not possible, no test data, or validation failed', content: new OA\JsonContent(
+                oneOf: [
+                    new OA\Schema(
+                        properties: [
+                            new OA\Property(property: 'message', type: 'string'),
+                            new OA\Property(property: 'error', type: 'string', enum: ['test_requires_trigger', 'test_requires_steps', 'test_trigger_incomplete', 'test_data_unavailable', 'test_latest_unsupported']),
+                            new OA\Property(property: 'context', type: 'object', additionalProperties: true),
+                        ],
+                        type: 'object',
+                    ),
+                    new OA\Schema(ref: '#/components/schemas/ValidationError'),
+                ],
+            )),
+        ],
+    )]
+    public function testPreview(): void {}
+
+    #[OA\Post(
+        path: '/api/workflows/{id}/test-run',
+        operationId: 'executions.testRun',
+        tags: ['Executions'],
+        summary: 'Run a dynamic test execution (actions run for real)',
+        description: 'Executes the workflow with a payload from the latest real event, sample data, or a custom payload (same modes as the preview). Actions run for real — emails are sent, rows are written. The execution is recorded with `trigger_source: test` and a `test:` idempotency key, and never affects production polling: poll cursors, snapshots, and `next_poll_at` are untouched. Draft and paused workflows can be test-run without activating. Preview first (`/test-run/preview`) to see resolved inputs and warnings before running.',
+        security: [['bearerAuth' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(ref: '#/components/parameters/AcceptLanguage'),
+        ],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            required: ['mode'],
+            properties: [
+                new OA\Property(property: 'mode', type: 'string', enum: ['latest', 'sample', 'custom']),
+                new OA\Property(property: 'payload', type: 'object', nullable: true, additionalProperties: true, description: 'Custom trigger payload. Required when `mode` is `custom`; ignored otherwise.'),
+            ],
+        )),
+        responses: [
+            new OA\Response(response: 201, description: 'Test execution completed (check `data.execution.status` for the run outcome)', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'message', type: 'string'),
+                    new OA\Property(property: 'data', properties: [
+                        new OA\Property(property: 'execution', ref: '#/components/schemas/Execution'),
+                        new OA\Property(property: 'test', ref: '#/components/schemas/TestRunPreview'),
+                    ], type: 'object'),
+                ],
+            )),
+            new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
+            new OA\Response(response: 403, description: 'Credentials unavailable or connection not found', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'message', type: 'string'),
+                    new OA\Property(property: 'error', type: 'string', enum: ['credentials_unavailable']),
+                ],
+            )),
+            new OA\Response(response: 404, ref: '#/components/responses/NotFound'),
+            new OA\Response(response: 409, description: 'Another execution is already running for this workflow', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'message', type: 'string')],
+            )),
+            new OA\Response(response: 422, description: 'Test run not possible, no test data, or validation failed', content: new OA\JsonContent(
+                oneOf: [
+                    new OA\Schema(
+                        properties: [
+                            new OA\Property(property: 'message', type: 'string'),
+                            new OA\Property(property: 'error', type: 'string', enum: ['test_requires_trigger', 'test_requires_steps', 'test_trigger_incomplete', 'test_data_unavailable', 'test_latest_unsupported']),
+                            new OA\Property(property: 'context', type: 'object', additionalProperties: true),
+                        ],
+                        type: 'object',
+                    ),
+                    new OA\Schema(ref: '#/components/schemas/ValidationError'),
+                ],
+            )),
+        ],
+    )]
+    public function testRun(): void {}
 }

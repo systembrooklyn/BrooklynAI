@@ -35,6 +35,7 @@ final class GoogleDriveIntegration implements IntegrationProvider
             nameKey: self::NS . '.name',
             descriptionKey: self::NS . '.description',
             actions: [
+                // Actions remain unchanged...
                 new ActionDefinition(
                     key: 'create_file',
                     label: 'Create File',
@@ -74,7 +75,7 @@ final class GoogleDriveIntegration implements IntegrationProvider
                     requiredScopes: [$scope],
                     capability: 'drive',
                     fields: [
-                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true),
+                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true, pickerResourceType: 'drive_file'),
                     ],
                 ),
                 new ActionDefinition(
@@ -86,7 +87,7 @@ final class GoogleDriveIntegration implements IntegrationProvider
                     requiredScopes: [$scope],
                     capability: 'drive',
                     fields: [
-                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true),
+                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true, pickerResourceType: 'drive_file'),
                     ],
                 ),
                 new ActionDefinition(
@@ -98,7 +99,7 @@ final class GoogleDriveIntegration implements IntegrationProvider
                     requiredScopes: [$scope],
                     capability: 'drive',
                     fields: [
-                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true),
+                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true, pickerResourceType: 'drive_file'),
                         new FieldDefinition(key: 'description', label: 'Description', type: 'text', required: false),
                         new FieldDefinition(key: 'properties', label: 'Properties (JSON)', type: 'string', required: false),
                     ],
@@ -112,7 +113,7 @@ final class GoogleDriveIntegration implements IntegrationProvider
                     requiredScopes: [$scope],
                     capability: 'drive',
                     fields: [
-                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true),
+                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true, pickerResourceType: 'drive_file'),
                         new FieldDefinition(key: 'new_name', label: 'New Name', type: 'string', required: true),
                         new FieldDefinition(key: 'folder_id', label: 'Target Folder ID', type: 'string', required: false),
                     ],
@@ -126,7 +127,7 @@ final class GoogleDriveIntegration implements IntegrationProvider
                     requiredScopes: [$scope],
                     capability: 'drive',
                     fields: [
-                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true),
+                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true, pickerResourceType: 'drive_file'),
                         new FieldDefinition(key: 'new_parent_id', label: 'New Parent Folder ID', type: 'string', required: true),
                     ],
                 ),
@@ -139,7 +140,7 @@ final class GoogleDriveIntegration implements IntegrationProvider
                     requiredScopes: [$scope],
                     capability: 'drive',
                     fields: [
-                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true),
+                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true, pickerResourceType: 'drive_file'),
                         new FieldDefinition(key: 'new_name', label: 'New Name', type: 'string', required: true),
                     ],
                 ),
@@ -152,7 +153,7 @@ final class GoogleDriveIntegration implements IntegrationProvider
                     requiredScopes: [$scope],
                     capability: 'drive',
                     fields: [
-                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true),
+                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true, pickerResourceType: 'drive_file'),
                     ],
                 ),
                 new ActionDefinition(
@@ -179,6 +180,7 @@ final class GoogleDriveIntegration implements IntegrationProvider
                     fields: [
                         new FieldDefinition(key: 'folder_id', label: 'Folder ID', type: 'string', required: false),
                         new FieldDefinition(key: 'page_size', label: 'Page Size', type: 'integer', required: false, default: 100),
+                        new FieldDefinition(key: 'page_token', label: 'Page Token', type: 'string', required: false, description: 'Opaque token from a previous list response (next_page_token). Omit for the first page.'),
                     ],
                 ),
                 new ActionDefinition(
@@ -192,6 +194,7 @@ final class GoogleDriveIntegration implements IntegrationProvider
                     fields: [
                         new FieldDefinition(key: 'query', label: 'Search Query', type: 'string', required: true),
                         new FieldDefinition(key: 'page_size', label: 'Page Size', type: 'integer', required: false, default: 100),
+                        new FieldDefinition(key: 'page_token', label: 'Page Token', type: 'string', required: false, description: 'Opaque token from a previous search response (next_page_token). Omit for the first page.'),
                     ],
                 ),
                 new ActionDefinition(
@@ -203,7 +206,7 @@ final class GoogleDriveIntegration implements IntegrationProvider
                     requiredScopes: [$scope],
                     capability: 'drive',
                     fields: [
-                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true),
+                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true, pickerResourceType: 'drive_file'),
                         new FieldDefinition(key: 'type', label: 'Grantee Type', type: 'select', required: true, options: [
                             ['value' => 'user', 'label' => 'User'],
                             ['value' => 'group', 'label' => 'Group'],
@@ -227,42 +230,60 @@ final class GoogleDriveIntegration implements IntegrationProvider
                     requiredScopes: [$scope],
                     capability: 'drive',
                     fields: [
-                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true),
+                        new FieldDefinition(key: 'file_id', label: 'File ID', type: 'string', required: true, pickerResourceType: 'drive_file'),
                         new FieldDefinition(key: 'mime_type', label: 'Target MIME Type', type: 'string', required: true, default: 'application/pdf'),
                     ],
                 ),
             ],
             triggers: [
+                // Kept for backward compatibility: fires for any
+                // non-removed file change in the folder.
+                new TriggerDefinition(
+                    key: 'new_or_updated_file_in_folder',
+                    label: 'New or Updated File in Folder',
+                    description: 'Trigger when a file is added to or updated within a specific folder.',
+                    labelKey: self::NS . '.triggers.new_or_updated_file_in_folder.label',
+                    descriptionKey: self::NS . '.triggers.new_or_updated_file_in_folder.description',
+                    strategy: TriggerStrategy::Poll,
+                    requiredScopes: [$scope],
+                    capability: 'drive',
+                    fields: [
+                        new FieldDefinition(key: 'folder_id', label: 'Folder ID', type: 'string', required: true, pickerResourceType: 'folder'),
+                    ],
+                ),
+                // Polling triggers (Drive Changes API, not real-time).
+                // All require drive.file only.
                 new TriggerDefinition(
                     key: 'file_created',
                     label: 'File Created',
-                    description: 'Trigger when a new file is created in the accessible change scope.',
+                    description: 'Trigger when a file is created in a specific folder. A file counts as created when its created time equals its modified time, or when it was created within the last polling interval.',
                     labelKey: self::NS . '.triggers.file_created.label',
                     descriptionKey: self::NS . '.triggers.file_created.description',
                     strategy: TriggerStrategy::Poll,
                     requiredScopes: [$scope],
                     capability: 'drive',
+                    fields: [
+                        new FieldDefinition(key: 'folder_id', label: 'Folder ID', type: 'string', required: true, pickerResourceType: 'folder'),
+                    ],
                 ),
                 new TriggerDefinition(
                     key: 'file_updated',
                     label: 'File Updated',
-                    description: 'Trigger when an accessible file is updated.',
+                    description: 'Trigger when an existing file in a specific folder is updated (its modified time is later than its created time).',
                     labelKey: self::NS . '.triggers.file_updated.label',
                     descriptionKey: self::NS . '.triggers.file_updated.description',
                     strategy: TriggerStrategy::Poll,
                     requiredScopes: [$scope],
                     capability: 'drive',
+                    fields: [
+                        new FieldDefinition(key: 'folder_id', label: 'Folder ID', type: 'string', required: true, pickerResourceType: 'folder'),
+                    ],
                 ),
-                new TriggerDefinition(
-                    key: 'file_removed_from_access',
-                    label: 'File Removed from Access',
-                    description: 'Trigger when a file is removed from the change list (deletion or loss of access).',
-                    labelKey: self::NS . '.triggers.file_removed_from_access.label',
-                    descriptionKey: self::NS . '.triggers.file_removed_from_access.description',
-                    strategy: TriggerStrategy::Poll,
-                    requiredScopes: [$scope],
-                    capability: 'drive',
-                ),
+                // NOTE: no file_deleted trigger. The Drive Changes API
+                // `removed` flag does not reliably distinguish permanent
+                // deletion from loss of access, so a deletion trigger
+                // was removed deliberately (2026-11-29) and must not be
+                // re-added under another name.
             ],
         );
     }

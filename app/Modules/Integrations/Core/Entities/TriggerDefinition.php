@@ -22,5 +22,12 @@ final class TriggerDefinition
         public readonly array $fields = [],
         public readonly ?string $labelKey = null,
         public readonly ?string $descriptionKey = null,
+        /**
+         * False when the catalog declares the trigger but no poll
+         * strategy handles it yet. Same contract as
+         * ActionDefinition::$implemented: projected by the catalog and
+         * rejected by validation, so it can be displayed but never run.
+         */
+        public readonly bool $implemented = true,
     ) {}
 }

@@ -28,6 +28,9 @@ class SendGmailEmailController extends Controller
                 connectionId: $request->filled('connection_id')
                     ? (int) $request->input('connection_id')
                     : null,
+                cc: $this->parseAddressList($request->input('cc')),
+                bcc: $this->parseAddressList($request->input('bcc')),
+                isHtml: $request->boolean('is_html', true),
             ));
 
             return response()->json(['message' => 'Email sent successfully!']);
@@ -45,12 +48,33 @@ class SendGmailEmailController extends Controller
                 'email' => $user?->email,
             ]);
 
+            // Generic message only: never return exception details,
+            // file paths, or line numbers to the client.
             return response()->json([
                 'error' => 'Email send failed',
-                'details' => $e->getMessage(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
             ], 500);
         }
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function parseAddressList(mixed $value): array
+    {
+        if (! is_string($value) || trim($value) === '') {
+            return [];
+        }
+
+        $addresses = [];
+
+        foreach (explode(',', $value) as $part) {
+            $address = trim($part);
+
+            if ($address !== '') {
+                $addresses[] = $address;
+            }
+        }
+
+        return array_values(array_unique($addresses));
     }
 }

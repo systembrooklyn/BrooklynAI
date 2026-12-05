@@ -5,6 +5,7 @@ namespace App\Services;
 use Google\Client;
 use Google\Service\Calendar;
 use Google\Service\Calendar\Event as GoogleCalendarEvent;
+use Google\Service\Calendar\EventAttendee as GoogleCalendarEventAttendee;
 use Google\Service\Calendar\EventDateTime as GoogleCalendarEventDateTime;
 use Illuminate\Support\Facades\Log;
 use Google\Service\Gmail as Google_Service_Gmail;
@@ -94,23 +95,29 @@ class GoogleCalendarService
         // Use valid IANA timezone from config, fallback to Africa/Cairo
         $timeZone = config('app.timezone', 'Africa/Cairo');
 
-        $event = new GoogleCalendarEvent([
-            'summary' => $title,
-            'description' => $description,
-            'start' => new GoogleCalendarEventDateTime([
-                'dateTime' => $startDateTime,
-                'timeZone' => $timeZone,
-            ]),
-            'end' => new GoogleCalendarEventDateTime([
-                'dateTime' => $endDateTime,
-                'timeZone' => $timeZone,
-            ]),
-        ]);
+        $start = new GoogleCalendarEventDateTime();
+        $start->setDateTime($startDateTime);
+        $start->setTimeZone($timeZone);
+
+        $end = new GoogleCalendarEventDateTime();
+        $end->setDateTime($endDateTime);
+        $end->setTimeZone($timeZone);
+
+        $event = new GoogleCalendarEvent();
+        $event->setSummary($title);
+        $event->setDescription($description);
+        $event->setStart($start);
+        $event->setEnd($end);
 
         if (!empty($attendees)) {
-            $event->attendees = array_map(function ($email) {
-                return ['email' => $email];
-            }, $attendees);
+            // setAttendees() type-hints EventAttendee objects; raw
+            // ['email' => ...] arrays are not valid here.
+            $event->setAttendees(array_map(function ($email) {
+                $attendee = new GoogleCalendarEventAttendee();
+                $attendee->setEmail(is_string($email) ? $email : $email['email']);
+
+                return $attendee;
+            }, $attendees));
         }
 
         return $this->service->events->insert('primary', $event);
@@ -121,7 +128,7 @@ class GoogleCalendarService
     {
         return $this->service; // which is \Google_Service_Calendar
     }
-    
+
 
 
 
@@ -179,3 +186,4 @@ class GoogleCalendarService
     }
 }
 }
+

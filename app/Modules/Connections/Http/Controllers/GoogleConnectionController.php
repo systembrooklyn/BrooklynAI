@@ -4,13 +4,17 @@ namespace App\Modules\Connections\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Connections\Application\Actions\HandleGoogleCallbackAction;
+use App\Modules\Connections\Application\Actions\ReconnectConnectionAction;
 use App\Modules\Connections\Application\Actions\StartGoogleConnectionAction;
 use App\Modules\Connections\Core\Entities\OAuthState;
+use App\Modules\Connections\Core\Exceptions\ConnectionNotFoundException;
 use App\Modules\Connections\Core\Exceptions\OAuthException;
 use App\Modules\Connections\Core\Repositories\OAuthStateRepository;
+use App\Modules\Connections\Http\Requests\ReconnectGoogleConnectionRequest;
 use App\Modules\Connections\Http\Requests\StartGoogleConnectionRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -37,6 +41,46 @@ class GoogleConnectionController extends Controller
         return response()->json([
             'redirect_url' => $url,
         ]);
+    }
+
+    /**
+     * Reconnect an existing connection: start a fresh OAuth flow for
+     * the same connection's capabilities. The callback upserts by
+     * (user, provider, external account), so the existing connection
+     * row is updated in place and workflows keep referencing it by id.
+     *
+     * `capability` is optional: when omitted it is derived from the
+     * connection's granted scopes (first capability they authorise).
+     * The platform header works exactly as on start.
+     */
+    public function reconnect(
+        ReconnectGoogleConnectionRequest $request,
+        int $id,
+        ReconnectConnectionAction $action,
+    ): JsonResponse {
+        $capability = $request->filled('capability')
+            ? (string) $request->input('capability')
+            : null;
+
+        try {
+            $result = $action->execute(
+                userId: (int) $request->user()->id,
+                connectionId: $id,
+                capability: $capability,
+                platform: $this->resolveRequestedPlatform($request),
+            );
+        } catch (ConnectionNotFoundException) {
+            return response()->json([
+                'message' => __('connections::messages.not_found'),
+            ], 404);
+        } catch (InvalidArgumentException $e) {
+            return response()->json([
+                'error' => 'no_reconnectable_capability',
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+
+        return response()->json($result);
     }
 
     public function callback(Request $request, HandleGoogleCallbackAction $action): Response
@@ -78,16 +122,25 @@ class GoogleConnectionController extends Controller
     }
 
     /**
-     * Read the X-Client-Platform header. Only the exact value "mobile"
-     * (case-insensitive, trimmed) is recognised. Every other value —
-     * including a missing header — falls back to web.
+     * Read the X-Client-Platform header. Only the exact values
+     * "mobile" and "spa" (case-insensitive, trimmed) are recognised.
+     * Every other value — including a missing header — falls back
+     * to web, so existing clients see no change.
      */
     private function resolveRequestedPlatform(Request $request): string
     {
         $value = $request->header(self::HEADER_CLIENT_PLATFORM);
 
-        if (is_string($value) && strtolower(trim($value)) === OAuthState::PLATFORM_MOBILE) {
-            return OAuthState::PLATFORM_MOBILE;
+        if (is_string($value)) {
+            $normalized = strtolower(trim($value));
+
+            if ($normalized === OAuthState::PLATFORM_MOBILE) {
+                return OAuthState::PLATFORM_MOBILE;
+            }
+
+            if ($normalized === OAuthState::PLATFORM_SPA) {
+                return OAuthState::PLATFORM_SPA;
+            }
         }
 
         return OAuthState::PLATFORM_WEB;
@@ -95,11 +148,22 @@ class GoogleConnectionController extends Controller
 
     /**
      * Look up the base redirect URL from the state's platform. Unknown
-     * or missing state defaults to web.
+     * or missing state defaults to web. The SPA platform lands on
+     * connections.frontend_redirect_spa; when that is not configured
+     * it falls back to the web redirect, so deploying this code
+     * before setting the env var changes nothing.
      */
     private function resolveRedirectBase(?OAuthState $state): ?string
     {
         $platform = $state?->platform ?? OAuthState::PLATFORM_WEB;
+
+        if ($platform === OAuthState::PLATFORM_SPA) {
+            $spaValue = config('connections.frontend_redirect_spa');
+
+            if (is_string($spaValue) && $spaValue !== '') {
+                return $spaValue;
+            }
+        }
 
         $key = $platform === OAuthState::PLATFORM_MOBILE
             ? 'connections.frontend_redirect_mobile'

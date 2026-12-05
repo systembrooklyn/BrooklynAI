@@ -14,30 +14,30 @@ When architectural decisions overlap, the most recent accepted ADR governs the a
 
 `ADR-028` is the current locked decision for:
 
-* Modular Monolith architecture
-* physical module ownership
-* `app/Modules/`
-* module internal structure
-* `Core` as the DDD/domain physical layer
-* module-owned persistence
-* module-owned HTTP
-* module localization directory layout
-* new-code ownership
+- Modular Monolith architecture
+- physical module ownership
+- `app/Modules/`
+- module internal structure
+- `Core` as the DDD/domain physical layer
+- module-owned persistence
+- module-owned HTTP
+- module localization directory layout
+- new-code ownership
 
 `ADR-029` is the current locked decision for:
 
-* the localization mechanism
-* supported locales
-* locale resolution rules
-* translation namespaces
-* what is localized and what is not
+- the localization mechanism
+- supported locales
+- locale resolution rules
+- translation namespaces
+- what is localized and what is not
 
 `ADR-030` is the current locked decision for:
 
-* password reset via email OTP
-* OTP lifecycle and storage
-* reset endpoint contract
-* rate limits and security posture for the reset flow
+- password reset via email OTP
+- OTP lifecycle and storage
+- reset endpoint contract
+- rate limits and security posture for the reset flow
 
 Earlier ADRs remain historical records.
 
@@ -108,15 +108,15 @@ It must not be deleted or modified merely because it appears unused.
 
 Audit:
 
-* routes
-* frontend/mobile
-* jobs
-* services
-* controllers
-* schedules
-* webhooks
-* configuration
-* documentation
+- routes
+- frontend/mobile
+- jobs
+- services
+- controllers
+- schedules
+- webhooks
+- configuration
+- documentation
 
 ---
 
@@ -246,15 +246,15 @@ In the Modular Monolith architecture, `Core` is the physical DDD/domain layer.
 
 Core code must not depend on:
 
-* Laravel
-* Eloquent
-* Illuminate
-* Laravel Request
-* Laravel Carbon
-* Google SDK
-* provider SDKs
-* database implementations
-* framework-specific infrastructure
+- Laravel
+- Eloquent
+- Illuminate
+- Laravel Request
+- Laravel Carbon
+- Google SDK
+- provider SDKs
+- database implementations
+- framework-specific infrastructure
 
 ## Consequence
 
@@ -374,10 +374,10 @@ Accepted
 
 OAuth state must have:
 
-* expiration
-* single-use semantics
-* replay protection
-* user/session correlation where applicable
+- expiration
+- single-use semantics
+- replay protection
+- user/session correlation where applicable
 
 ## Consequence
 
@@ -421,14 +421,14 @@ last_checked_at
 
 and handle:
 
-* stale history
-* duplicates
-* idempotency
-* rate limits
-* concurrency
-* locking
-* retries
-* initial sync
+- stale history
+- duplicates
+- idempotency
+- rate limits
+- concurrency
+- locking
+- retries
+- initial sync
 
 ## Consequence
 
@@ -631,9 +631,9 @@ Phase gate criteria are the default expectation, not an unconditional requiremen
 
 When a gate criterion conflicts with a higher-priority constraint, the criterion may be:
 
-* Waived entirely for the phase
-* Narrowed in scope
-* Deferred to a later phase
+- Waived entirely for the phase
+- Narrowed in scope
+- Deferred to a later phase
 
 Such adjustments require:
 
@@ -649,10 +649,10 @@ Phase completion remains meaningful and honest.
 
 Approved:
 
-* PHPStan — waived
-* CI — waived
-* Global Pint — narrowed to Phase 0-owned files
-* Gmail / Sheets / Calendar happy paths — deferred
+- PHPStan — waived
+- CI — waived
+- Global Pint — narrowed to Phase 0-owned files
+- Gmail / Sheets / Calendar happy paths — deferred
 
 Details are recorded in `docs/02_IMPLEMENTATION_STATE.md`.
 
@@ -709,24 +709,24 @@ as actually required.
 
 Positive:
 
-* No speculative business scaffolding.
-* Practical DDD is preserved.
-* The architecture is introduced together with its first real domain concept.
-* Module ownership is explicit from the first new feature.
-* No broad legacy migration is required.
+- No speculative business scaffolding.
+- Practical DDD is preserved.
+- The architecture is introduced together with its first real domain concept.
+- Module ownership is explicit from the first new feature.
+- No broad legacy migration is required.
 
 Negative:
 
-* Phase 1 no longer exists as an independent implementation milestone.
-* Phase 2 absorbs the architectural skeleton work.
+- Phase 1 no longer exists as an independent implementation milestone.
+- Phase 2 absorbs the architectural skeleton work.
 
 ## Migration Impact
 
-* Existing production code remains unchanged.
-* Existing Phase 0 tests remain mandatory.
-* No global `app/Domain`, `app/Application`, or `app/Infrastructure` architecture is created for the new system.
-* Existing legacy global code may remain temporarily.
-* New functionality must follow ADR-028 module ownership.
+- Existing production code remains unchanged.
+- Existing Phase 0 tests remain mandatory.
+- No global `app/Domain`, `app/Application`, or `app/Infrastructure` architecture is created for the new system.
+- Existing legacy global code may remain temporarily.
+- New functionality must follow ADR-028 module ownership.
 
 ## Superseded Physical Terminology
 
@@ -762,18 +762,18 @@ ADR-028 is the canonical decision for the physical Modular Monolith + DDD archit
 
 It defines:
 
-* `app/Modules/` as the module root
-* five core modules
-* canonical module structure
-* `Core` as the DDD/domain physical layer
-* module ownership
-* module-owned persistence
-* module-owned HTTP
-* module localization
-* dependency rules
-* new-code ownership
-* legacy-code migration rules
-* Connections Phase 2 ownership
+- `app/Modules/` as the module root
+- five core modules
+- canonical module structure
+- `Core` as the DDD/domain physical layer
+- module ownership
+- module-owned persistence
+- module-owned HTTP
+- module localization
+- dependency rules
+- new-code ownership
+- legacy-code migration rules
+- Connections Phase 2 ownership
 
 ## Consequence
 
@@ -830,9 +830,9 @@ Any locale outside this set is ignored.
 4. Sort candidates by descending `q`.
 5. Reject any candidate with `q <= 0` (RFC 7231: "not acceptable").
 6. Normalize each candidate by taking the base language tag before the first `-`:
-   - `ar-EG` → `ar`
-   - `en-US` → `en`
-   - `en-GB` → `en`
+    - `ar-EG` → `ar`
+    - `en-US` → `en`
+    - `en-GB` → `en`
 7. Select the first normalized candidate present in `config('app.supported_locales')`.
 8. Fallback: if no candidate matches, use `config('app.locale')` if it is in the supported list; otherwise, leave the framework default untouched.
 
@@ -1120,13 +1120,13 @@ Negative / trade-offs:
 - **New config file:** `app/Modules/Identity/Infrastructure/Config/identity.php` merged at runtime.
 - **New mail requirement:** `MAIL_MAILER` must be set to a real transport in production. Documented in `docs/08_DEPLOYMENT.md`.
 - **No change** to:
-  - `App\Models\User`
-  - `LoginAction`, `LoginController`, `LoginRequest`
-  - Google login
-  - `/api/register`
-  - `/api/test/login`
-  - Facebook
-  - Scheduler, Gmail polling, execution, connections, OAuth, attachments, Swagger HTTP contracts for unrelated endpoints
+    - `App\Models\User`
+    - `LoginAction`, `LoginController`, `LoginRequest`
+    - Google login
+    - `/api/register`
+    - `/api/test/login`
+    - Facebook
+    - Scheduler, Gmail polling, execution, connections, OAuth, attachments, Swagger HTTP contracts for unrelated endpoints
 - **Contract update:** `docs/06_MOBILE_API_CONTRACT.md` §13.
 - **Rollback:** revert the migration and remove the two routes. Existing users are unaffected. No data outside `password_reset_otps` is touched.
 
@@ -1157,12 +1157,31 @@ ADR-033
 
 Each new decision should include:
 
-* Status
-* Context
-* Decision
-* Consequences
-* Migration impact where relevant
+- Status
+- Context
+- Decision
+- Consequences
+- Migration impact where relevant
 
 Do not rewrite old decisions to hide historical changes.
 
 If a future decision changes ADR-028, ADR-029, or ADR-030, it must explicitly identify the affected rule and explain the reason for the change.
+
+---
+
+# Supersession Appendix — 2026-12-05
+
+- **ADR-003** (`redirectgoogle()` legacy): closed. The legacy route is
+  gone from the API surface; Google sign-in uses
+  `/auth/google/redirect` (+ `/redirect-spa` for the test console).
+- **ADR-017 / ADR-018** (Gmail polling / Gmail push): superseded.
+  Gmail is send-only (`gmail.send`); there is no Gmail trigger.
+- **ADR-020** (phase discipline): superseded by checkpoint discipline
+  — work closes by recorded evidence in `PROJECT_STATUS.md`.
+- **ADR-026 / ADR-027** (phase gates): historical; phases are closed.
+- New locked behavior since the log: strict Google scope allowlist
+  (Forms on `drive.file` only, verified live), audience routing
+  (`web` / `mobile` / `spa` with separate console Google callback),
+  test runs with read-only Latest providers, Drive `file_deleted`
+  trigger permanently removed. See `01_ARCHITECTURE_V4.md` and
+  `GOOGLE_INTEGRATIONS_MASTER_PLAN.md`.

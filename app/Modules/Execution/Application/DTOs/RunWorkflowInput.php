@@ -14,5 +14,6 @@ final class RunWorkflowInput
         public readonly ?string $idempotencyKey,
         public readonly string $triggerSource = 'manual',
         public readonly ?int $retryOfId = null,
+        public readonly bool $allowPaused = false,
     ) {}
 }

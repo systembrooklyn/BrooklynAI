@@ -53,10 +53,13 @@ class GoogleDriveFileUploader
         string $filename,
         string $mimeType,
     ): array {
-        $metadata = new GoogleDriveFile([
-            'name' => $filename,
-            'mimeType' => $mimeType,
-        ]);
+        // Google API models are built with setters, not the array
+        // constructor (Google\Model::__construct() declares zero
+        // parameters, so IDEs flag the array form as "too many
+        // arguments" even though it works at runtime).
+        $metadata = new GoogleDriveFile();
+        $metadata->setName($filename);
+        $metadata->setMimeType($mimeType);
 
         try {
             $created = $this->performUpload(
@@ -137,3 +140,4 @@ class GoogleDriveFileUploader
         return DriveProviderException::permanent($code, $e->getMessage());
     }
 }
+
