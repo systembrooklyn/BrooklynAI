@@ -9,7 +9,7 @@ use OpenApi\Attributes as OA;
     description: 'Workflow capability or compatibility validation failure (HTTP 409).',
     required: ['message', 'error', 'context'],
     properties: [
-        new OA\Property(property: 'message', type: 'string'),
+        new OA\Property(property: 'message', type: 'string', example: 'The selected connection does not grant the required capability.'),
         new OA\Property(
             property: 'error',
             type: 'string',
@@ -22,9 +22,10 @@ use OpenApi\Attributes as OA;
                 'unknown_trigger',
                 'unknown_action',
                 'incompatible_trigger',
+                'not_implemented',
             ],
         ),
-        new OA\Property(property: 'context', type: 'object', additionalProperties: true),
+        new OA\Property(property: 'context', type: 'object', additionalProperties: true, example: ['capability' => 'gmail']),
     ],
     type: 'object',
 )]

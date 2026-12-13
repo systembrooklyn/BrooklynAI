@@ -17,6 +17,7 @@ use OpenApi\Attributes as OA;
                     type: 'array',
                     items: new OA\Items(type: 'string'),
                 ),
+                example: ['email' => ['The email field is required.']],
             ),
         ],
         type: 'object',

@@ -7,6 +7,13 @@ use OpenApi\Attributes as OA;
 /**
  * Google Drive integration for BrooklynAI.
  *
+ * NOTE: this docblock does NOT render in Swagger UI (the class carries
+ * no OA attributes and Drive has no direct HTTP endpoints). The
+ * client-facing surface is GET /api/catalog runtime discovery plus
+ * the Drive/Forms tag descriptions and fixed rules in OpenApi info.
+ * The Drive*Output/File/Permission schemas below document workflow
+ * step output shapes for reference; no operation references them.
+ *
  * SCOPE: https://www.googleapis.com/auth/drive.file
  *
  * ACCESS LIMITATION:

@@ -9,7 +9,7 @@ use OpenApi\Attributes as OA;
     description: 'Laravel FormRequest validation failure (HTTP 422).',
     required: ['message', 'errors'],
     properties: [
-        new OA\Property(property: 'message', type: 'string'),
+        new OA\Property(property: 'message', type: 'string', example: 'The given data was invalid.'),
         new OA\Property(
             property: 'errors',
             type: 'object',
@@ -17,6 +17,7 @@ use OpenApi\Attributes as OA;
                 type: 'array',
                 items: new OA\Items(type: 'string'),
             ),
+            example: ['email' => ['The email field is required.']],
         ),
     ],
     type: 'object',
